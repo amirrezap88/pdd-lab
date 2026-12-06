@@ -1,0 +1,6 @@
+{
+  "name": "PDD Biological Motion Computational Simulator",
+  "description": "Scientific computational neuroscience workbench for analyzing point-light biological motion kinematics, simulating Healthy and hypothetical PDD perceptual observers, and generating reproducible Q1-Q9 research reports.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,4 @@
+sweep_key,title,unit,healthy_75_threshold,pdd_75_threshold,threshold_shift_pdd_minus_healthy
+spatial_noise_px,Spatial Noise Level (px),px,73.09195091027256,40.4953520688735,-32.59659884139906
+point_removal_fraction,Point Removal Proportion,fraction,0.4096713547641922,0.1848495098307617,-0.2248218449334305
+duration_sec,Stimulus Duration (s),s,0.12,0.30102425349522416,0.18102425349522416

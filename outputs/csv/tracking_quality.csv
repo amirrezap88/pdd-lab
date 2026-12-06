@@ -1,0 +1,2 @@
+source_type,n_frames,fps,width,height,n_points_detected_mean,n_points_tracked,total_expected_observations,missing_observations,missing_frame_rate,identity_switches,mean_track_completeness,is_valid_pld,validity_reasons,note
+video,90,30.0,480,480,11.9,13,1170,143,0.12222222222222222,0,0.9273504273504274,True,['Valid point-light display: 13 points tracked over 90 frames (92.7% track completeness).'],"Tracking quality reflects computer-vision detection/assignment performance only, not biological or clinical perceptual ability."

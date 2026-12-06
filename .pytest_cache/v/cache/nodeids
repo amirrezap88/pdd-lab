@@ -1,0 +1,11 @@
+[
+  "tests/test_kinematics_and_stimuli.py::test_kinematics_on_walker_and_analytical_motion",
+  "tests/test_kinematics_and_stimuli.py::test_stimulus_manipulations_invariants_and_reproducibility",
+  "tests/test_observers_and_math.py::test_bayesian_posterior_and_psychometric_recovery",
+  "tests/test_observers_and_math.py::test_observer_reproducibility_and_bootstrap",
+  "tests/test_observers_and_math.py::test_sdt_analytical_validation",
+  "tests/test_pipeline_and_report.py::test_cli_answer_command",
+  "tests/test_pipeline_and_report.py::test_full_pipeline_reproducibility_and_exports",
+  "tests/test_preprocessing.py::test_csv_roundtrip_and_quality",
+  "tests/test_preprocessing.py::test_synthetic_walker_generation_and_tracking_accuracy"
+]

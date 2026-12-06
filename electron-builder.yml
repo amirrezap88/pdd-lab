@@ -1,0 +1,52 @@
+appId: org.parkinsonresearch.pddsimulator
+productName: Parkinson Research
+npmRebuild: false
+buildDependenciesFromSource: false
+asar: true
+
+directories:
+  buildResources: build
+  output: release
+
+files:
+  - dist/**/*
+  - dist-electron/**/*
+  - package.json
+
+extraResources:
+  - from: dist-backend/pdd-backend
+    to: backend/pdd-backend
+  - from: sample_data
+    to: sample_data
+  - from: resources/fonts
+    to: resources/fonts
+  - from: build/icon.ico
+    to: build/icon.ico
+  - from: build/icon.png
+    to: build/icon.png
+
+win:
+  icon: build/icon.ico
+  executableName: Parkinson-Research
+  target:
+    - target: nsis
+      arch:
+        - x64
+    - target: portable
+      arch:
+        - x64
+
+nsis:
+  artifactName: Parkinson-Research-Setup.exe
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Parkinson Research
+  installerIcon: build/icon.ico
+  uninstallerIcon: build/icon.ico
+  uninstallDisplayName: Parkinson Research
+
+portable:
+  artifactName: Parkinson-Research-Portable.exe

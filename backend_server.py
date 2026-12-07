@@ -179,6 +179,38 @@ def create_handler(state: BackendState):
                     self._send_file(state.web_out_dir / "report.json", "application/json; charset=utf-8")
                     return
 
+                study_root = state.data_dir / "research_study"
+                if p.startswith("/api/study/video/"):
+                    sid = re.sub(r"[^a-zA-Z0-9_-]", "_", Path(p.split("/api/study/video/", 1)[1]).name)
+                    self._send_file(study_root / "stimuli_library" / sid / f"{sid}.mp4", "video/mp4")
+                    return
+
+                if p.startswith("/api/study/figure/"):
+                    safe = Path(p.split("/api/study/figure/", 1)[1]).name
+                    self._send_file(study_root / "exports" / "figures" / safe, "image/png")
+                    return
+
+                if p.startswith("/api/study/backup/"):
+                    safe = Path(p.split("/api/study/backup/", 1)[1]).name
+                    self._send_file(study_root / "db_backups" / safe, "application/octet-stream")
+                    return
+
+                if p.startswith("/api/study/export/"):
+                    kind = p.split("/api/study/export/", 1)[1]
+                    exp_map = {
+                        "xlsx": ("PDD_Human_Behavioral_Study_Export.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
+                        "raw-csv": ("study_raw_responses.csv", "text/csv; charset=utf-8"),
+                        "cleaned-csv": ("study_cleaned_participant_summary.csv", "text/csv; charset=utf-8"),
+                        "stats-csv": ("study_question_statistics.csv", "text/csv; charset=utf-8"),
+                        "pdf-fa": ("PDD_Behavioral_Study_Report_fa.pdf", "application/pdf"),
+                        "pdf-en": ("PDD_Behavioral_Study_Report_en.pdf", "application/pdf"),
+                        "html-fa": ("PDD_Behavioral_Study_Report_fa.html", "text/html; charset=utf-8"),
+                    }
+                    if kind in exp_map:
+                        fname, mime = exp_map[kind]
+                        self._send_file(study_root / "exports" / fname, mime)
+                        return
+
                 self._send_json(404, {"error": f"Unknown endpoint: {p}"})
             except Exception as exc:
                 state.logger.exception("GET %s failed", p)
@@ -303,6 +335,41 @@ def create_handler(state: BackendState):
                     self._send_json(200, report)
                     return
 
+                if p == "/api/study/upload-stimulus":
+                    from study_core.api_dispatch import dispatch_study_action
+
+                    filename = body.get("filename")
+                    b64 = body.get("base64")
+                    if not filename or not b64:
+                        self._send_json(400, {"error": "Missing filename or file content."})
+                        return
+                    safe_name = re.sub(r"[^a-zA-Z0-9._-]", "_", Path(str(filename)).name)
+                    ext = Path(safe_name).suffix.lower()
+                    if ext not in (".mp4", ".avi", ".mov", ".mkv", ".csv"):
+                        self._send_json(400, {"error": f"Unsupported file type: {ext}"})
+                        return
+                    dest = state.uploads_dir / f"study_{int(time.time() * 1000)}_{safe_name}"
+                    dest.write_bytes(base64.b64decode(str(b64)))
+                    meta = dict(body.get("metadata") or {})
+                    meta["file_path"] = str(dest)
+                    actor_role = str(self.headers.get("X-Actor-Role") or body.get("actorRole") or "researcher")
+                    out = dispatch_study_action("stimulus_import", meta, actor_role=actor_role, base_data_dir=state.data_dir)
+                    self._send_json(200, out)
+                    return
+
+                if p.startswith("/api/study/"):
+                    from study_core.api_dispatch import dispatch_study_action
+
+                    action = p.split("/api/study/", 1)[1].strip("/")
+                    if not re.match(r"^[a-z0-9_]+$", action):
+                        self._send_json(400, {"error": "Invalid study action."})
+                        return
+                    actor_role = str(self.headers.get("X-Actor-Role") or body.get("actorRole") or "researcher")
+                    payload = body.get("payload") if isinstance(body, dict) and "payload" in body else body
+                    out = dispatch_study_action(action, payload or {}, actor_role=actor_role, base_data_dir=state.data_dir)
+                    self._send_json(200, out)
+                    return
+
                 self._send_json(404, {"error": f"Unknown endpoint: {p}"})
             except Exception as exc:
                 state.logger.exception("POST %s failed", p)
@@ -335,11 +402,13 @@ def main() -> int:
         import cv2
         import matplotlib
         import numpy
+        import openpyxl
         import pandas
         import reportlab
         import scipy
         import sklearn
         from analysis.pipeline import run_full_pipeline  # noqa: F401
+        from study_core.api_dispatch import dispatch_study_action  # noqa: F401
 
         print(
             json.dumps(
@@ -352,6 +421,7 @@ def main() -> int:
                     "pandas": pandas.__version__,
                     "sklearn": sklearn.__version__,
                     "reportlab": reportlab.__version__,
+                    "openpyxl": openpyxl.__version__,
                 }
             ),
             flush=True,

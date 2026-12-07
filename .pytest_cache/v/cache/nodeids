@@ -7,5 +7,7 @@
   "tests/test_pipeline_and_report.py::test_cli_answer_command",
   "tests/test_pipeline_and_report.py::test_full_pipeline_reproducibility_and_exports",
   "tests/test_preprocessing.py::test_csv_roundtrip_and_quality",
-  "tests/test_preprocessing.py::test_synthetic_walker_generation_and_tracking_accuracy"
+  "tests/test_preprocessing.py::test_synthetic_walker_generation_and_tracking_accuracy",
+  "tests/test_study_core.py::test_full_study_lifecycle_isolation_backup_and_exports",
+  "tests/test_study_core.py::test_locomotion_direction_and_scrambling"
 ]

@@ -345,8 +345,10 @@ function registerArtifactProtocol(): void {
   protocol.handle('pdd-artifact', async (request) => {
     try {
       const u = new URL(request.url);
-      const webOutDir = path.join(getWorkspaceDir(), 'web_run');
-      // URL format: pdd-artifact://figure/<name> or pdd-artifact://csv/<name>
+      const workspaceDir = getWorkspaceDir();
+      const webOutDir = path.join(workspaceDir, 'web_run');
+      const studyDir = path.join(workspaceDir, 'research_study');
+      // URL format: pdd-artifact://figure/<name> or pdd-artifact://study-video/<sid>
       const kind = u.hostname;
       const safeName = path.basename(decodeURIComponent(u.pathname.replace(/^\/+/, '')));
       let filePath = '';
@@ -354,10 +356,16 @@ function registerArtifactProtocol(): void {
         filePath = path.join(webOutDir, 'figures', safeName);
       } else if (kind === 'csv') {
         filePath = safeName === 'tracked_trajectories.csv' ? path.join(webOutDir, safeName) : path.join(webOutDir, 'csv', safeName);
+      } else if (kind === 'study-video') {
+        const sid = safeName.replace(/[^a-zA-Z0-9_-]/g, '_');
+        filePath = path.join(studyDir, 'stimuli_library', sid, `${sid}.mp4`);
+      } else if (kind === 'study-figure') {
+        filePath = path.join(studyDir, 'exports', 'figures', safeName);
       } else {
         return new Response('Forbidden', { status: 403 });
       }
-      if (!filePath.startsWith(webOutDir) || !fs.existsSync(filePath)) {
+      const allowedBase = kind.startsWith('study-') ? studyDir : webOutDir;
+      if (!filePath.startsWith(allowedBase) || !fs.existsSync(filePath)) {
         return new Response('Not Found', { status: 404 });
       }
       return await net.fetch(pathToFileURL(filePath).toString());
@@ -492,6 +500,95 @@ function registerIpcHandlers(): void {
 
       fs.copyFileSync(sourcePath, res.filePath);
       writeLog('INFO', `Saved artifact ${defaultName} -> ${res.filePath}`);
+      return { saved: true, filePath: res.filePath };
+    }
+  );
+
+  ipcMain.handle(
+    'pdd:study-action',
+    async (_evt, payload: { action: string; payload?: Record<string, unknown>; actorRole?: string }) => {
+      const action = String(payload?.action || '').trim();
+      if (!/^[a-z0-9_]+$/.test(action)) {
+        throw new Error('عملیات درخواستی معتبر نیست.');
+      }
+      const res = await requestBackendJson('POST', `/api/study/${action}`, {
+        payload: payload?.payload || {},
+        actorRole: payload?.actorRole || 'researcher',
+      });
+      // Offline Persian PDF fallback via Electron printToPDF if Chromium shell wasn't bundled
+      if (action === 'export_bundle' && res?.files?.html_fa && fs.existsSync(res.files.html_fa)) {
+        const fakeReport = { artifacts: { html_report_fa: res.files.html_fa, pdf_report_fa: res.files.pdf_fa } };
+        if (!res.files.pdf_fa || !fs.existsSync(res.files.pdf_fa)) {
+          await ensurePersianPdfRendered(fakeReport);
+          const expected = path.join(path.dirname(res.files.html_fa), 'PDD_Behavioral_Study_Report_fa.pdf');
+          const rendered = path.join(path.dirname(res.files.html_fa), 'PDD_Biological_Motion_Report_fa.pdf');
+          if (fs.existsSync(rendered) && !fs.existsSync(expected)) {
+            fs.renameSync(rendered, expected);
+          }
+          if (fs.existsSync(expected)) {
+            res.files.pdf_fa = expected;
+          }
+        }
+      }
+      return res;
+    }
+  );
+
+  ipcMain.handle(
+    'pdd:study-upload-stimulus',
+    async (_evt, payload: { filename: string; base64: string; metadata: Record<string, unknown>; actorRole?: string }) => {
+      return await requestBackendJson('POST', '/api/study/upload-stimulus', payload || {});
+    }
+  );
+
+  ipcMain.handle(
+    'pdd:save-study-export',
+    async (_evt, payload: { kind: string; filename?: string }) => {
+      const studyDir = path.join(getWorkspaceDir(), 'research_study');
+      const expDir = path.join(studyDir, 'exports');
+      const bkpDir = path.join(studyDir, 'db_backups');
+      const kind = String(payload?.kind || '');
+      const safeName = payload?.filename ? path.basename(String(payload.filename)) : '';
+
+      const map: Record<string, [string, string]> = {
+        xlsx: [path.join(expDir, 'PDD_Human_Behavioral_Study_Export.xlsx'), 'PDD_Human_Behavioral_Study_Export.xlsx'],
+        'raw-csv': [path.join(expDir, 'study_raw_responses.csv'), 'study_raw_responses.csv'],
+        'cleaned-csv': [path.join(expDir, 'study_cleaned_participant_summary.csv'), 'study_cleaned_participant_summary.csv'],
+        'stats-csv': [path.join(expDir, 'study_question_statistics.csv'), 'study_question_statistics.csv'],
+        'pdf-fa': [path.join(expDir, 'PDD_Behavioral_Study_Report_fa.pdf'), 'PDD_Behavioral_Study_Report_fa.pdf'],
+        'pdf-en': [path.join(expDir, 'PDD_Behavioral_Study_Report_en.pdf'), 'PDD_Behavioral_Study_Report_en.pdf'],
+        'html-fa': [path.join(expDir, 'PDD_Behavioral_Study_Report_fa.html'), 'PDD_Behavioral_Study_Report_fa.html'],
+      };
+
+      let sourcePath = '';
+      let defaultName = 'study_export';
+      if (kind in map) {
+        [sourcePath, defaultName] = map[kind];
+      } else if (kind === 'figure' && safeName) {
+        sourcePath = path.join(expDir, 'figures', safeName);
+        defaultName = safeName;
+      } else if (kind === 'backup' && safeName) {
+        sourcePath = path.join(bkpDir, safeName);
+        defaultName = safeName;
+      }
+
+      if (!sourcePath || !sourcePath.startsWith(studyDir) || !fs.existsSync(sourcePath)) {
+        throw new Error('فایل خروجی مطالعه هنوز تولید نشده است.');
+      }
+
+      const defaultSaveDir = app.getPath('documents') || app.getPath('desktop');
+      const saveOpts = {
+        title: 'ذخیره خروجی پژوهش رفتاری',
+        defaultPath: path.join(defaultSaveDir, defaultName),
+      };
+      const res = mainWindow
+        ? await dialog.showSaveDialog(mainWindow, saveOpts)
+        : await dialog.showSaveDialog(saveOpts);
+
+      if (res.canceled || !res.filePath) {
+        return { saved: false, canceled: true };
+      }
+      fs.copyFileSync(sourcePath, res.filePath);
       return { saved: true, filePath: res.filePath };
     }
   );

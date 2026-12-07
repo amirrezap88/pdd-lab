@@ -318,7 +318,9 @@ function registerArtifactProtocol() {
   import_electron.protocol.handle("pdd-artifact", async (request) => {
     try {
       const u = new URL(request.url);
-      const webOutDir = import_node_path.default.join(getWorkspaceDir(), "web_run");
+      const workspaceDir = getWorkspaceDir();
+      const webOutDir = import_node_path.default.join(workspaceDir, "web_run");
+      const studyDir = import_node_path.default.join(workspaceDir, "research_study");
       const kind = u.hostname;
       const safeName = import_node_path.default.basename(decodeURIComponent(u.pathname.replace(/^\/+/, "")));
       let filePath = "";
@@ -326,10 +328,16 @@ function registerArtifactProtocol() {
         filePath = import_node_path.default.join(webOutDir, "figures", safeName);
       } else if (kind === "csv") {
         filePath = safeName === "tracked_trajectories.csv" ? import_node_path.default.join(webOutDir, safeName) : import_node_path.default.join(webOutDir, "csv", safeName);
+      } else if (kind === "study-video") {
+        const sid = safeName.replace(/[^a-zA-Z0-9_-]/g, "_");
+        filePath = import_node_path.default.join(studyDir, "stimuli_library", sid, `${sid}.mp4`);
+      } else if (kind === "study-figure") {
+        filePath = import_node_path.default.join(studyDir, "exports", "figures", safeName);
       } else {
         return new Response("Forbidden", { status: 403 });
       }
-      if (!filePath.startsWith(webOutDir) || !import_node_fs.default.existsSync(filePath)) {
+      const allowedBase = kind.startsWith("study-") ? studyDir : webOutDir;
+      if (!filePath.startsWith(allowedBase) || !import_node_fs.default.existsSync(filePath)) {
         return new Response("Not Found", { status: 404 });
       }
       return await import_electron.net.fetch((0, import_node_url.pathToFileURL)(filePath).toString());
@@ -442,6 +450,84 @@ function registerIpcHandlers() {
       }
       import_node_fs.default.copyFileSync(sourcePath, res.filePath);
       writeLog("INFO", `Saved artifact ${defaultName} -> ${res.filePath}`);
+      return { saved: true, filePath: res.filePath };
+    }
+  );
+  import_electron.ipcMain.handle(
+    "pdd:study-action",
+    async (_evt, payload) => {
+      const action = String(payload?.action || "").trim();
+      if (!/^[a-z0-9_]+$/.test(action)) {
+        throw new Error("\u0639\u0645\u0644\u06CC\u0627\u062A \u062F\u0631\u062E\u0648\u0627\u0633\u062A\u06CC \u0645\u0639\u062A\u0628\u0631 \u0646\u06CC\u0633\u062A.");
+      }
+      const res = await requestBackendJson("POST", `/api/study/${action}`, {
+        payload: payload?.payload || {},
+        actorRole: payload?.actorRole || "researcher"
+      });
+      if (action === "export_bundle" && res?.files?.html_fa && import_node_fs.default.existsSync(res.files.html_fa)) {
+        const fakeReport = { artifacts: { html_report_fa: res.files.html_fa, pdf_report_fa: res.files.pdf_fa } };
+        if (!res.files.pdf_fa || !import_node_fs.default.existsSync(res.files.pdf_fa)) {
+          await ensurePersianPdfRendered(fakeReport);
+          const expected = import_node_path.default.join(import_node_path.default.dirname(res.files.html_fa), "PDD_Behavioral_Study_Report_fa.pdf");
+          const rendered = import_node_path.default.join(import_node_path.default.dirname(res.files.html_fa), "PDD_Biological_Motion_Report_fa.pdf");
+          if (import_node_fs.default.existsSync(rendered) && !import_node_fs.default.existsSync(expected)) {
+            import_node_fs.default.renameSync(rendered, expected);
+          }
+          if (import_node_fs.default.existsSync(expected)) {
+            res.files.pdf_fa = expected;
+          }
+        }
+      }
+      return res;
+    }
+  );
+  import_electron.ipcMain.handle(
+    "pdd:study-upload-stimulus",
+    async (_evt, payload) => {
+      return await requestBackendJson("POST", "/api/study/upload-stimulus", payload || {});
+    }
+  );
+  import_electron.ipcMain.handle(
+    "pdd:save-study-export",
+    async (_evt, payload) => {
+      const studyDir = import_node_path.default.join(getWorkspaceDir(), "research_study");
+      const expDir = import_node_path.default.join(studyDir, "exports");
+      const bkpDir = import_node_path.default.join(studyDir, "db_backups");
+      const kind = String(payload?.kind || "");
+      const safeName = payload?.filename ? import_node_path.default.basename(String(payload.filename)) : "";
+      const map = {
+        xlsx: [import_node_path.default.join(expDir, "PDD_Human_Behavioral_Study_Export.xlsx"), "PDD_Human_Behavioral_Study_Export.xlsx"],
+        "raw-csv": [import_node_path.default.join(expDir, "study_raw_responses.csv"), "study_raw_responses.csv"],
+        "cleaned-csv": [import_node_path.default.join(expDir, "study_cleaned_participant_summary.csv"), "study_cleaned_participant_summary.csv"],
+        "stats-csv": [import_node_path.default.join(expDir, "study_question_statistics.csv"), "study_question_statistics.csv"],
+        "pdf-fa": [import_node_path.default.join(expDir, "PDD_Behavioral_Study_Report_fa.pdf"), "PDD_Behavioral_Study_Report_fa.pdf"],
+        "pdf-en": [import_node_path.default.join(expDir, "PDD_Behavioral_Study_Report_en.pdf"), "PDD_Behavioral_Study_Report_en.pdf"],
+        "html-fa": [import_node_path.default.join(expDir, "PDD_Behavioral_Study_Report_fa.html"), "PDD_Behavioral_Study_Report_fa.html"]
+      };
+      let sourcePath = "";
+      let defaultName = "study_export";
+      if (kind in map) {
+        [sourcePath, defaultName] = map[kind];
+      } else if (kind === "figure" && safeName) {
+        sourcePath = import_node_path.default.join(expDir, "figures", safeName);
+        defaultName = safeName;
+      } else if (kind === "backup" && safeName) {
+        sourcePath = import_node_path.default.join(bkpDir, safeName);
+        defaultName = safeName;
+      }
+      if (!sourcePath || !sourcePath.startsWith(studyDir) || !import_node_fs.default.existsSync(sourcePath)) {
+        throw new Error("\u0641\u0627\u06CC\u0644 \u062E\u0631\u0648\u062C\u06CC \u0645\u0637\u0627\u0644\u0639\u0647 \u0647\u0646\u0648\u0632 \u062A\u0648\u0644\u06CC\u062F \u0646\u0634\u062F\u0647 \u0627\u0633\u062A.");
+      }
+      const defaultSaveDir = import_electron.app.getPath("documents") || import_electron.app.getPath("desktop");
+      const saveOpts = {
+        title: "\u0630\u062E\u06CC\u0631\u0647 \u062E\u0631\u0648\u062C\u06CC \u067E\u0698\u0648\u0647\u0634 \u0631\u0641\u062A\u0627\u0631\u06CC",
+        defaultPath: import_node_path.default.join(defaultSaveDir, defaultName)
+      };
+      const res = mainWindow ? await import_electron.dialog.showSaveDialog(mainWindow, saveOpts) : await import_electron.dialog.showSaveDialog(saveOpts);
+      if (res.canceled || !res.filePath) {
+        return { saved: false, canceled: true };
+      }
+      import_node_fs.default.copyFileSync(sourcePath, res.filePath);
       return { saved: true, filePath: res.filePath };
     }
   );

@@ -7,7 +7,185 @@ export type PageId =
   | 'simulation'
   | 'statistics'
   | 'answers'
-  | 'export';
+  | 'export'
+  | 'study_stimuli'
+  | 'study_participants'
+  | 'study_experiment'
+  | 'study_analysis'
+  | 'study_comparison'
+  | 'study_settings';
+
+export type ActorRole = 'researcher' | 'experimenter' | 'analyst' | 'principal_investigator';
+
+export interface StudyQuestionConfig {
+  id: string;
+  order: number;
+  text: string;
+  type: 'open_text' | 'single_choice';
+  required: boolean;
+  options: string[];
+  applicable_filter: string;
+}
+
+export interface StudySettings {
+  study_id: string;
+  protocol_version: string;
+  analysis_version: string;
+  target_hc: number;
+  target_pdd: number;
+  experiment_instructions_fa: string;
+  questions: StudyQuestionConfig[];
+  speed_slow_max_hz: number;
+  speed_fast_min_hz: number;
+  speed_threshold_note: string;
+  allow_replay: boolean;
+  max_replays: number;
+  practice_enabled: boolean;
+  rt_min_ms: number;
+  rt_max_ms: number;
+  iqr_multiplier: number;
+  timing_precision_disclaimer: string;
+  ethics_protocol_note: string;
+  updated_at: string;
+}
+
+export interface RecruitmentProgress {
+  target_hc: number;
+  target_pdd: number;
+  target_total: number;
+  enrolled_hc: number;
+  enrolled_pdd: number;
+  enrolled_total: number;
+  synthetic_test_count: number;
+}
+
+export interface StimulusCorrectAnswer {
+  correct_value: string;
+  is_applicable: boolean;
+  scoring_rule: string;
+  notes: string;
+}
+
+export interface LibraryStimulus {
+  stimulus_id: string;
+  version: string;
+  title_fa: string;
+  source_type: string;
+  file_path: string;
+  csv_path: string;
+  is_biological: 'biological' | 'scrambled' | 'non_bio_control';
+  coherence: string;
+  activity: string;
+  direction_screen: string;
+  speed_category: string;
+  gait_freq_hz: number;
+  mean_speed_px_s: number;
+  fps: number;
+  width: number;
+  height: number;
+  duration_sec: number;
+  n_frames: number;
+  n_points: number;
+  dot_radius: number;
+  license_source: string;
+  validation_status: 'validated' | 'pilot_only' | 'draft';
+  is_pilot_tested: boolean;
+  active: boolean;
+  kinematics: Record<string, any>;
+  tracking_quality: Record<string, any>;
+  trajectories_preview?: number[][][];
+  correct_answers?: Record<string, StimulusCorrectAnswer>;
+}
+
+export interface DesignBalanceReport {
+  total_validated_stimuli: number;
+  biological_count: number;
+  control_non_biological_count: number;
+  is_factorial_balanced: boolean;
+  has_controls: boolean;
+  meets_minimum_10_stimuli: boolean;
+  cells: Array<{
+    activity: string;
+    speed_category: string;
+    direction_screen: string;
+    count: number;
+    stimulus_ids: string[];
+  }>;
+  missing_cells: string[];
+  warnings: string[];
+}
+
+export interface StudyParticipant {
+  participant_id: string;
+  group_type: 'HC' | 'PDD';
+  age: number | null;
+  sex: string;
+  education_years: number | null;
+  handedness: string;
+  clinical_diagnosis_confirmed: boolean;
+  cognitive_test_name: string;
+  cognitive_score: number | null;
+  disease_stage: string;
+  medication_state: string;
+  consent_confirmed: boolean;
+  consent_version: string;
+  consent_date: string;
+  legal_rep_consent: boolean;
+  ethics_approval_status: 'approved' | 'pending' | 'exempt';
+  is_synthetic_test: boolean;
+  notes: string;
+  created_at: string;
+  restricted_pii?: {
+    hospital_record_code: string;
+    restricted_label: string;
+    contact_restricted: string;
+    updated_at: string;
+  } | null;
+  sessions: Array<{
+    session_id: string;
+    status: string;
+    started_at: string;
+    completed_at: string;
+    random_seed: number;
+    current_trial_index: number;
+    n_stimuli: number;
+  }>;
+}
+
+export interface ParticipantSafeStimulus {
+  stimulus_id: string;
+  fps: number;
+  width: number;
+  height: number;
+  duration_sec: number;
+  n_frames: number;
+  n_points: number;
+  dot_radius: number;
+  trajectories_preview: number[][][];
+}
+
+export interface ExperimentSessionState {
+  session_id: string;
+  participant_id: string;
+  protocol_version: string;
+  study_id: string;
+  status: 'in_progress' | 'paused' | 'completed' | 'aborted';
+  random_seed: number;
+  practice_enabled: boolean;
+  practice_completed: boolean;
+  practice_stimuli: ParticipantSafeStimulus[];
+  main_stimuli: ParticipantSafeStimulus[];
+  completed_main_trials: number;
+  completed_practice_trials: number;
+  current_trial_index: number;
+  instructions_fa: string;
+  questions: StudyQuestionConfig[];
+  allow_replay: boolean;
+  max_replays: number;
+  timing_precision_disclaimer: string;
+  started_at: string;
+  completed_at: string;
+}
 
 export interface ObserverParameters {
   name: string;
@@ -205,6 +383,14 @@ export interface ElectronAPI {
   }) => Promise<any>;
   runSimulation: (payload: Record<string, unknown>) => Promise<SimulationReport>;
   saveArtifact: (kind: string, filename?: string) => Promise<{ saved: boolean; canceled?: boolean; filePath?: string }>;
+  studyAction: (action: string, payload?: Record<string, unknown>, actorRole?: string) => Promise<any>;
+  studyUploadStimulus: (
+    filename: string,
+    base64: string,
+    metadata: Record<string, unknown>,
+    actorRole?: string
+  ) => Promise<any>;
+  saveStudyExport: (kind: string, filename?: string) => Promise<{ saved: boolean; canceled?: boolean; filePath?: string }>;
   openDataFolder: () => Promise<string>;
   getAppInfo: () => Promise<{ version: string; userData: string; logPath: string; isPackaged: boolean }>;
 }

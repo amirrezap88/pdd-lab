@@ -25,6 +25,9 @@ var api = {
   manipulate: (payload) => import_electron.ipcRenderer.invoke("pdd:manipulate", payload),
   runSimulation: (payload) => import_electron.ipcRenderer.invoke("pdd:run", payload),
   saveArtifact: (kind, filename) => import_electron.ipcRenderer.invoke("pdd:save-artifact", { kind, filename }),
+  studyAction: (action, payload, actorRole) => import_electron.ipcRenderer.invoke("pdd:study-action", { action, payload, actorRole }),
+  studyUploadStimulus: (filename, base64, metadata, actorRole) => import_electron.ipcRenderer.invoke("pdd:study-upload-stimulus", { filename, base64, metadata, actorRole }),
+  saveStudyExport: (kind, filename) => import_electron.ipcRenderer.invoke("pdd:save-study-export", { kind, filename }),
   openDataFolder: () => import_electron.ipcRenderer.invoke("pdd:open-data-folder"),
   getAppInfo: () => import_electron.ipcRenderer.invoke("pdd:get-app-info")
 };

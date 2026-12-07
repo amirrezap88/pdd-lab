@@ -312,6 +312,118 @@ print(json.dumps(report, default=str))
     res.download(p, 'report.json');
   });
 
+  // ===== Human Behavioral Experiment & Clinical Research Study Routes =====
+  const STUDY_ROOT = path.join(WORKDIR, 'outputs', 'research_study');
+  const STUDY_STIM_DIR = path.join(STUDY_ROOT, 'stimuli_library');
+  const STUDY_EXPORT_DIR = path.join(STUDY_ROOT, 'exports');
+  const STUDY_BACKUP_DIR = path.join(STUDY_ROOT, 'db_backups');
+
+  app.post('/api/study/upload-stimulus', async (req, res) => {
+    try {
+      const { filename, base64, metadata, actorRole } = req.body || {};
+      if (!filename || !base64) {
+        return res.status(400).json({ error: 'Missing filename or base64 content.' });
+      }
+      const safeName = path.basename(String(filename)).replace(/[^a-zA-Z0-9._-]/g, '_');
+      const ext = path.extname(safeName).toLowerCase();
+      if (!['.mp4', '.avi', '.mov', '.mkv', '.csv'].includes(ext)) {
+        return res.status(400).json({ error: `Unsupported file type: ${ext}` });
+      }
+      const dest = path.join(UPLOAD_DIR, `study_${Date.now()}_${safeName}`);
+      fs.writeFileSync(dest, Buffer.from(String(base64), 'base64'));
+      const data = await runPythonJson(
+        `
+import json, sys
+from study_core.api_dispatch import dispatch_study_action
+req = json.load(sys.stdin)
+meta = dict(req.get("metadata") or {})
+meta["file_path"] = req["file_path"]
+out = dispatch_study_action("stimulus_import", meta, actor_role=req.get("actor_role", "researcher"))
+print(json.dumps(out, default=str))
+`,
+        {
+          file_path: dest,
+          metadata: metadata || {},
+          actor_role: String(req.headers['x-actor-role'] || actorRole || 'researcher'),
+        }
+      );
+      res.json(data);
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.post('/api/study/:action', async (req, res) => {
+    try {
+      const action = String(req.params.action || '').trim();
+      if (!/^[a-z0-9_]+$/.test(action)) {
+        return res.status(400).json({ error: 'Invalid study action.' });
+      }
+      const actorRole = String(req.headers['x-actor-role'] || req.body?.actorRole || 'researcher');
+      const payload = req.body?.payload ?? req.body ?? {};
+      const data = await runPythonJson(
+        `
+import json, sys
+from study_core.api_dispatch import dispatch_study_action
+req = json.load(sys.stdin)
+out = dispatch_study_action(req["action"], req.get("payload") or {}, actor_role=req.get("actor_role", "researcher"))
+print(json.dumps(out, default=str))
+`,
+        { action, payload, actor_role: actorRole }
+      );
+      res.json(data);
+    } catch (err: any) {
+      res.status(400).json({ error: err.message });
+    }
+  });
+
+  app.get('/api/study/video/:stimulusId', (req, res) => {
+    const sid = path.basename(String(req.params.stimulusId || '')).replace(/[^a-zA-Z0-9_-]/g, '_');
+    const mp4 = path.join(STUDY_STIM_DIR, sid, `${sid}.mp4`);
+    if (!mp4.startsWith(STUDY_STIM_DIR) || !fs.existsSync(mp4)) {
+      return res.status(404).send('Stimulus video not found');
+    }
+    res.sendFile(mp4);
+  });
+
+  app.get('/api/study/export/:kind', (req, res) => {
+    const kind = String(req.params.kind || '');
+    const map: Record<string, [string, string]> = {
+      xlsx: [path.join(STUDY_EXPORT_DIR, 'PDD_Human_Behavioral_Study_Export.xlsx'), 'PDD_Human_Behavioral_Study_Export.xlsx'],
+      'raw-csv': [path.join(STUDY_EXPORT_DIR, 'study_raw_responses.csv'), 'study_raw_responses.csv'],
+      'cleaned-csv': [path.join(STUDY_EXPORT_DIR, 'study_cleaned_participant_summary.csv'), 'study_cleaned_participant_summary.csv'],
+      'stats-csv': [path.join(STUDY_EXPORT_DIR, 'study_question_statistics.csv'), 'study_question_statistics.csv'],
+      'pdf-fa': [path.join(STUDY_EXPORT_DIR, 'PDD_Behavioral_Study_Report_fa.pdf'), 'PDD_Behavioral_Study_Report_fa.pdf'],
+      'pdf-en': [path.join(STUDY_EXPORT_DIR, 'PDD_Behavioral_Study_Report_en.pdf'), 'PDD_Behavioral_Study_Report_en.pdf'],
+      'html-fa': [path.join(STUDY_EXPORT_DIR, 'PDD_Behavioral_Study_Report_fa.html'), 'PDD_Behavioral_Study_Report_fa.html'],
+    };
+    const hit = map[kind];
+    if (!hit) return res.status(404).send('Unknown export kind');
+    const [filePath, dlName] = hit;
+    if (!filePath.startsWith(STUDY_EXPORT_DIR) || !fs.existsSync(filePath)) {
+      return res.status(404).send('Study export file not generated yet');
+    }
+    res.download(filePath, dlName);
+  });
+
+  app.get('/api/study/figure/:name', (req, res) => {
+    const safe = path.basename(String(req.params.name || ''));
+    const p = path.join(STUDY_EXPORT_DIR, 'figures', safe);
+    if (!p.startsWith(STUDY_EXPORT_DIR) || !fs.existsSync(p)) {
+      return res.status(404).send('Study figure not found');
+    }
+    res.sendFile(p);
+  });
+
+  app.get('/api/study/backup/:name', (req, res) => {
+    const safe = path.basename(String(req.params.name || ''));
+    const p = path.join(STUDY_BACKUP_DIR, safe);
+    if (!p.startsWith(STUDY_BACKUP_DIR) || !fs.existsSync(p)) {
+      return res.status(404).send('Backup not found');
+    }
+    res.download(p, safe);
+  });
+
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({
       server: { middlewareMode: true },

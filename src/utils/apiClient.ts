@@ -143,3 +143,77 @@ export async function triggerArtifactDownload(
   document.body.removeChild(a);
   return { saved: true };
 }
+
+export async function apiStudyAction<T = any>(
+  action: string,
+  payload: Record<string, unknown> = {},
+  actorRole: string = 'researcher'
+): Promise<T> {
+  if (isElectronRuntime() && window.electronAPI?.studyAction) {
+    return await window.electronAPI.studyAction(action, payload, actorRole);
+  }
+  return await fetchJson<T>(`/api/study/${encodeURIComponent(action)}`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Actor-Role': actorRole,
+    },
+    body: JSON.stringify({ payload, actorRole }),
+  });
+}
+
+export async function apiStudyUploadStimulus(
+  filename: string,
+  base64: string,
+  metadata: Record<string, unknown>,
+  actorRole: string = 'researcher'
+): Promise<any> {
+  if (isElectronRuntime() && window.electronAPI?.studyUploadStimulus) {
+    return await window.electronAPI.studyUploadStimulus(filename, base64, metadata, actorRole);
+  }
+  return await fetchJson('/api/study/upload-stimulus', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Actor-Role': actorRole,
+    },
+    body: JSON.stringify({ filename, base64, metadata, actorRole }),
+  });
+}
+
+export function getStudyVideoUrl(stimulusId: string): string {
+  if (isElectronRuntime()) {
+    return `pdd-artifact://study-video/${encodeURIComponent(stimulusId)}`;
+  }
+  return `/api/study/video/${encodeURIComponent(stimulusId)}`;
+}
+
+export function getStudyFigureUrl(filename: string, cacheBust: string | number = ''): string {
+  if (isElectronRuntime()) {
+    return `pdd-artifact://study-figure/${encodeURIComponent(filename)}?t=${cacheBust}`;
+  }
+  return `/api/study/figure/${encodeURIComponent(filename)}?t=${cacheBust}`;
+}
+
+export async function triggerStudyExportDownload(
+  kind: 'xlsx' | 'raw-csv' | 'cleaned-csv' | 'stats-csv' | 'pdf-fa' | 'pdf-en' | 'html-fa' | 'figure' | 'backup',
+  filename?: string
+): Promise<{ saved: boolean; filePath?: string; canceled?: boolean }> {
+  if (isElectronRuntime() && window.electronAPI?.saveStudyExport) {
+    return await window.electronAPI.saveStudyExport(kind, filename);
+  }
+  const url =
+    kind === 'figure'
+      ? `/api/study/figure/${encodeURIComponent(filename || '')}`
+      : kind === 'backup'
+        ? `/api/study/backup/${encodeURIComponent(filename || '')}`
+        : `/api/study/export/${encodeURIComponent(kind)}`;
+  const a = document.createElement('a');
+  a.href = url;
+  if (filename) a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  return { saved: true };
+}
+

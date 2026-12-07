@@ -3,6 +3,12 @@ import { Download, FolderOpen, Play, Upload } from 'lucide-react';
 import { AnswersReportView } from './components/AnswersReportView';
 import { ObserverConfigPanel } from './components/ObserverConfigPanel';
 import { PointLightPlayer } from './components/PointLightPlayer';
+import { StimulusLibraryPanel } from './components/study/StimulusLibraryPanel';
+import { ParticipantManagerPanel } from './components/study/ParticipantManagerPanel';
+import { BehavioralExperimentRunner } from './components/study/BehavioralExperimentRunner';
+import { BehavioralAnalysisPanel } from './components/study/BehavioralAnalysisPanel';
+import { HumanVsModelPanel } from './components/study/HumanVsModelPanel';
+import { StudyReportsAndSettingsPanel } from './components/study/StudyReportsAndSettingsPanel';
 import {
   apiGetDefaults,
   apiManipulate,
@@ -15,6 +21,7 @@ import {
   triggerArtifactDownload,
 } from './utils/apiClient';
 import type {
+  ActorRole,
   ObserverParameters,
   PageId,
   RealBehavioralData,
@@ -33,6 +40,15 @@ const NAV_PAGES: Array<{ id: PageId; label: string }> = [
   { id: 'statistics', label: '۷. نتایج آماری' },
   { id: 'answers', label: '۸. پاسخ‌ها (Q1–Q9)' },
   { id: 'export', label: '۹. خروجی فایل‌ها' },
+];
+
+const STUDY_NAV_PAGES: Array<{ id: PageId; label: string }> = [
+  { id: 'study_stimuli', label: '۱۰. کتابخانه محرک‌ها (PLD)' },
+  { id: 'study_participants', label: '۱۱. شرکت‌کنندگان (۵ در برابر ۲۰)' },
+  { id: 'study_experiment', label: '۱۲. اجرای آزمایش رفتاری' },
+  { id: 'study_analysis', label: '۱۳. تحلیل داده‌های انسانی' },
+  { id: 'study_comparison', label: '۱۴. مقایسه انسان و مدل' },
+  { id: 'study_settings', label: '۱۵. خروجی و تنظیمات پژوهش' },
 ];
 
 const MANIP_LABELS_FA: Record<string, string> = {
@@ -90,6 +106,8 @@ export default function App() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [obsImportError, setObsImportError] = useState<string | null>(null);
   const [exportNotice, setExportNotice] = useState<string | null>(null);
+  const [actorRole, setActorRole] = useState<ActorRole>('researcher');
+  const [activeExpParticipant, setActiveExpParticipant] = useState<string | null>(null);
   const inElectron = isElectronRuntime();
 
   useEffect(() => {
@@ -290,6 +308,13 @@ export default function App() {
           >
             خروجی
           </button>
+          <button
+            type="button"
+            onClick={() => setPage('study_experiment')}
+            className={`hover:text-slate-900 transition-colors whitespace-nowrap shrink-0 ${page.startsWith('study_') ? 'text-blue-700 font-semibold underline underline-offset-4' : ''}`}
+          >
+            آزمایش انسانی PDD
+          </button>
         </nav>
 
         <div className="shrink-0">
@@ -309,7 +334,7 @@ export default function App() {
       <div className="flex-1 flex flex-col lg:flex-row">
         <aside className="w-full lg:w-72 border-b lg:border-b-0 lg:border-l border-slate-200 bg-white p-4 space-y-6 shrink-0">
           <div className="space-y-1">
-            <p className="text-xs font-semibold text-slate-500 px-2 pb-1">صفحات میز کار</p>
+            <p className="text-xs font-semibold text-slate-500 px-2 pb-1">تحلیل محاسباتی (Q1–Q9)</p>
             {NAV_PAGES.map((item) => (
               <button
                 key={item.id}
@@ -324,6 +349,40 @@ export default function App() {
                 {item.label}
               </button>
             ))}
+          </div>
+
+          <div className="border-t border-slate-200 pt-4 space-y-1">
+            <p className="text-xs font-semibold text-blue-800 px-2 pb-1">سامانه پژوهش و آزمایش انسانی</p>
+            {STUDY_NAV_PAGES.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setPage(item.id)}
+                className={`w-full text-right px-3 py-2 text-xs font-medium rounded transition-colors whitespace-nowrap truncate ${
+                  page === item.id
+                    ? 'bg-blue-700 text-white'
+                    : 'text-slate-700 hover:bg-blue-50'
+                }`}
+              >
+                {item.label}
+              </button>
+            ))}
+            <div className="pt-2 px-1">
+              <label htmlFor="actor-role-select" className="block text-[11px] text-slate-500 mb-1">
+                نقش فعال پژوهشگر
+              </label>
+              <select
+                id="actor-role-select"
+                value={actorRole}
+                onChange={(e) => setActorRole(e.target.value as ActorRole)}
+                className="w-full px-2 py-1 text-xs border border-slate-300 rounded bg-white"
+              >
+                <option value="researcher">پژوهشگر (Researcher)</option>
+                <option value="experimenter">مجری آزمون (Experimenter)</option>
+                <option value="analyst">تحلیل‌گر (Analyst)</option>
+                <option value="principal_investigator">مجری طرح (PI - دسترسی مرجع محدود)</option>
+              </select>
+            </div>
           </div>
 
           <div className="border-t border-slate-200 pt-4 space-y-3">
@@ -1050,6 +1109,27 @@ export default function App() {
               )}
             </div>
           )}
+
+          {/* ۱۰ تا ۱۵: سامانه آزمایش رفتاری و پژوهش انسانی PDD */}
+          {page === 'study_stimuli' && <StimulusLibraryPanel actorRole={actorRole} />}
+          {page === 'study_participants' && (
+            <ParticipantManagerPanel
+              actorRole={actorRole}
+              onStartExperimentForParticipant={(pid) => {
+                setActiveExpParticipant(pid);
+                setPage('study_experiment');
+              }}
+            />
+          )}
+          {page === 'study_experiment' && (
+            <BehavioralExperimentRunner
+              actorRole={actorRole}
+              preselectedParticipantId={activeExpParticipant}
+            />
+          )}
+          {page === 'study_analysis' && <BehavioralAnalysisPanel actorRole={actorRole} />}
+          {page === 'study_comparison' && <HumanVsModelPanel actorRole={actorRole} />}
+          {page === 'study_settings' && <StudyReportsAndSettingsPanel actorRole={actorRole} />}
         </main>
       </div>
     </div>

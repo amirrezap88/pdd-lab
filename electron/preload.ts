@@ -18,6 +18,12 @@ const api = {
   runSimulation: (payload: Record<string, unknown>) => ipcRenderer.invoke('pdd:run', payload),
   saveArtifact: (kind: string, filename?: string): Promise<SaveArtifactResult> =>
     ipcRenderer.invoke('pdd:save-artifact', { kind, filename }),
+  studyAction: (action: string, payload?: Record<string, unknown>, actorRole?: string) =>
+    ipcRenderer.invoke('pdd:study-action', { action, payload, actorRole }),
+  studyUploadStimulus: (filename: string, base64: string, metadata: Record<string, unknown>, actorRole?: string) =>
+    ipcRenderer.invoke('pdd:study-upload-stimulus', { filename, base64, metadata, actorRole }),
+  saveStudyExport: (kind: string, filename?: string): Promise<SaveArtifactResult> =>
+    ipcRenderer.invoke('pdd:save-study-export', { kind, filename }),
   openDataFolder: (): Promise<string> => ipcRenderer.invoke('pdd:open-data-folder'),
   getAppInfo: () => ipcRenderer.invoke('pdd:get-app-info'),
 };

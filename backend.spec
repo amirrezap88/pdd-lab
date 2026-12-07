@@ -31,6 +31,15 @@ hiddenimports = (
         "preprocessing.video_io",
         "stimuli.manipulations",
         "visualization.plots",
+        "openpyxl",
+        "study_core",
+        "study_core.db",
+        "study_core.stimuli_generator",
+        "study_core.experiment_engine",
+        "study_core.behavioral_stats",
+        "study_core.comparison_engine",
+        "study_core.reports_export",
+        "study_core.api_dispatch",
     ]
 )
 

@@ -40,3 +40,10 @@ export function formatMsAsSeconds(ms: number | null | undefined): string {
   if (ms === null || ms === undefined || !Number.isFinite(ms)) return '—';
   return `${(ms / 1000).toFixed(2)}s`;
 }
+
+export function resolveInitialSyntheticScope(
+  recruitment: Pick<RecruitmentProgress, 'enrolled_total' | 'synthetic_test_count'> | null | undefined
+): boolean {
+  if (!recruitment) return false;
+  return recruitment.enrolled_total === 0 && recruitment.synthetic_test_count > 0;
+}

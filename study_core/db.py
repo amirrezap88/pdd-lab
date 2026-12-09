@@ -436,6 +436,19 @@ def _migration_v1(conn: sqlite3.Connection) -> None:
     )
 
 
+def _migration_v2(conn: sqlite3.Connection) -> None:
+    # Non-destructive upgrade of default target PDD from 20 to 25 if still at initial v1 default
+    conn.execute(
+        """
+        UPDATE study_settings
+        SET target_pdd = 25,
+            updated_at = ?
+        WHERE id = 1 AND target_hc = 5 AND target_pdd = 20
+        """,
+        (utc_now_iso(),),
+    )
+
+
 def init_study_db(db_path: str | Path, backups_dir: str | Path | None = None) -> None:
     p = Path(db_path)
     existed_before = p.exists() and p.stat().st_size > 0
@@ -453,6 +466,7 @@ def init_study_db(db_path: str | Path, backups_dir: str | Path | None = None) ->
 
         migrations = [
             (1, "Initial PDD Biological Motion behavioral & clinical schema", _migration_v1),
+            (2, "Update default target cohort to 25 PDD + 5 HC (30 total)", _migration_v2),
         ]
 
         pending = [m for m in migrations if m[0] not in applied_versions]
@@ -489,7 +503,7 @@ def init_study_db(db_path: str | Path, backups_dir: str | Path | None = None) ->
                     PROTOCOL_VERSION,
                     ANALYSIS_VERSION,
                     5,
-                    20,
+                    25,
                     DEFAULT_INSTRUCTIONS_FA,
                     json.dumps(DEFAULT_QUESTIONS_FA, ensure_ascii=False),
                     1.10,

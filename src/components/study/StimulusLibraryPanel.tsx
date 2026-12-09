@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { CheckCircle2, Plus, Sparkles, Upload } from 'lucide-react';
 import { PointLightPlayer } from '../PointLightPlayer';
-import { apiStudyAction, apiStudyUploadStimulus } from '../../utils/apiClient';
+import { apiStudyAction, apiStudyUploadStimulus, fileToBase64 } from '../../utils/apiClient';
 import type { ActorRole, DesignBalanceReport, LibraryStimulus } from '../../types';
 
 interface Props {
@@ -117,11 +117,7 @@ export function StimulusLibraryPanel({ actorRole }: Props) {
     setErr(null);
     setMsg(null);
     try {
-      const buf = await file.arrayBuffer();
-      const bytes = new Uint8Array(buf);
-      let bin = '';
-      for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
-      const base64 = btoa(bin);
+      const base64 = await fileToBase64(file);
       const res = await apiStudyUploadStimulus(
         file.name,
         base64,
@@ -158,8 +154,8 @@ export function StimulusLibraryPanel({ actorRole }: Props) {
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-xl font-bold text-slate-900">۱۰. مولد و کتابخانه محرک‌های آزمایش انسانی (PLD)</h1>
-          <p className="text-xs text-slate-500 mt-1">
+          <h1 className="text-xl font-bold text-slate-900">مولد و کتابخانه محرک‌های آزمایش انسانی (<bdi dir="ltr">PLD</bdi>)</h1>
+          <p className="text-xs text-slate-600 mt-1">
             مدیریت محرک‌های استاندارد بیومکانیکی ۱۳-نقطه‌ای (راه رفتن و دویدن، چپ/راست صفحه، آهسته/سریع) همراه با محرک‌های کنترل غیربیولوژیک و کلید پاسخ‌های صحیح پژوهشگر.
           </p>
         </div>
@@ -167,36 +163,36 @@ export function StimulusLibraryPanel({ actorRole }: Props) {
           type="button"
           disabled={loading}
           onClick={() => void handleSeedStandard()}
-          className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold bg-blue-700 text-white rounded hover:bg-blue-800 disabled:opacity-60 whitespace-nowrap"
+          className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold bg-teal-700 text-white rounded-xl hover:bg-teal-800 disabled:opacity-60 shadow-sm whitespace-nowrap"
         >
           <Sparkles className="w-3.5 h-3.5" />
           ایجاد کتابخانه استاندارد متوازن (۱۲ محرک + ۲ تمرینی)
         </button>
       </div>
 
-      {err && <div className="border border-rose-300 bg-rose-50 text-rose-900 px-4 py-2.5 rounded text-xs">{err}</div>}
-      {msg && <div className="border border-emerald-300 bg-emerald-50 text-emerald-900 px-4 py-2.5 rounded text-xs">{msg}</div>}
+      {err && <div className="glass-card border-rose-300 bg-rose-50/80 text-rose-900 px-4 py-2.5 rounded-xl text-xs">{err}</div>}
+      {msg && <div className="glass-card border-emerald-300 bg-emerald-50/80 text-emerald-900 px-4 py-2.5 rounded-xl text-xs">{msg}</div>}
 
       {/* Design Balance Checker */}
       {balance && (
-        <div className="border border-slate-200 bg-white rounded-md p-5 space-y-4">
+        <div className="glass-card rounded-2xl p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-sm font-semibold text-slate-900">ماتریس تعادل طراحی آزمایش (Design Balance Check)</h2>
+            <h2 className="text-sm font-semibold text-slate-900">ماتریس تعادل طراحی آزمایش (<bdi dir="ltr">Design Balance Check</bdi>)</h2>
             <div className="flex flex-wrap gap-3 text-xs tabular-nums">
-              <span className="px-2.5 py-1 rounded bg-slate-100 text-slate-800">
+              <span className="px-2.5 py-1 rounded-md glass-subtle text-slate-800">
                 معتبر کل: <strong className="font-mono">{balance.total_validated_stimuli}</strong> (حداقل هدف: ۱۰)
               </span>
-              <span className="px-2.5 py-1 rounded bg-teal-50 text-teal-900">
+              <span className="px-2.5 py-1 rounded-md glass-tint-teal text-teal-900">
                 بیولوژیک: <strong className="font-mono">{balance.biological_count}</strong>
               </span>
-              <span className="px-2.5 py-1 rounded bg-amber-50 text-amber-900">
+              <span className="px-2.5 py-1 rounded-md glass-tint-amber text-amber-900">
                 کنترل/غیربیولوژیک: <strong className="font-mono">{balance.control_non_biological_count}</strong>
               </span>
               <span
-                className={`px-2.5 py-1 rounded font-semibold ${
+                className={`px-2.5 py-1 rounded-md font-semibold ${
                   balance.is_factorial_balanced && balance.has_controls
-                    ? 'bg-emerald-50 text-emerald-800'
-                    : 'bg-rose-50 text-rose-800'
+                    ? 'bg-emerald-50/90 text-emerald-800 border border-emerald-200'
+                    : 'bg-rose-50/90 text-rose-800 border border-rose-200'
                 }`}
               >
                 {balance.is_factorial_balanced && balance.has_controls ? 'طراحی ۲×۲×۲ + کنترل متوازن است' : 'نیاز به تکمیل سلول‌ها'}
@@ -205,7 +201,7 @@ export function StimulusLibraryPanel({ actorRole }: Props) {
           </div>
 
           {balance.warnings.length > 0 && (
-            <ul className="border border-amber-300 bg-amber-50 rounded p-3 text-xs text-amber-900 list-disc pr-5 space-y-1">
+            <ul className="glass-tint-amber rounded-xl p-3 text-xs text-amber-900 list-disc pr-5 space-y-1">
               {balance.warnings.map((w, idx) => (
                 <li key={idx}>{w}</li>
               ))}
@@ -216,8 +212,8 @@ export function StimulusLibraryPanel({ actorRole }: Props) {
             {balance.cells.map((c) => (
               <div
                 key={`${c.activity}-${c.speed_category}-${c.direction_screen}`}
-                className={`p-2.5 rounded border ${
-                  c.count === 0 ? 'border-rose-300 bg-rose-50' : 'border-slate-200 bg-slate-50'
+                className={`p-2.5 rounded-xl border ${
+                  c.count === 0 ? 'border-rose-300 bg-rose-50/80' : 'glass-subtle'
                 }`}
               >
                 <div className="font-medium text-slate-800">
@@ -235,7 +231,7 @@ export function StimulusLibraryPanel({ actorRole }: Props) {
 
       {/* Generator & External Importer */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <form onSubmit={handleGenerateCustom} className="border border-slate-200 bg-white rounded-md p-5 space-y-3">
+        <form onSubmit={handleGenerateCustom} className="glass-card rounded-2xl p-5 space-y-3">
           <h2 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
             <Plus className="w-4 h-4" />
             تولید محرک سفارشی ۱۳ نقطه‌ای
@@ -335,10 +331,10 @@ export function StimulusLibraryPanel({ actorRole }: Props) {
           </button>
         </form>
 
-        <div className="border border-slate-200 bg-white rounded-md p-5 space-y-3">
+        <div className="glass-card rounded-2xl p-5 space-y-3">
           <h2 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
-            <Upload className="w-4 h-4" />
-            وارد کردن محرک خارجی (ویدیو MP4/AVI/MOV یا مختصات CSV)
+            <Upload className="w-4 h-4 text-teal-700" />
+            وارد کردن محرک خارجی (ویدیو <bdi dir="ltr">MP4/AVI/MOV</bdi> یا مختصات <bdi dir="ltr">CSV</bdi>)
           </h2>
           <div className="grid grid-cols-2 gap-3 text-xs">
             <input
@@ -346,12 +342,12 @@ export function StimulusLibraryPanel({ actorRole }: Props) {
               placeholder="عنوان فارسی محرک"
               value={uploadMeta.title_fa}
               onChange={(e) => setUploadMeta({ ...uploadMeta, title_fa: e.target.value })}
-              className="px-2.5 py-1.5 border border-slate-300 rounded"
+              className="px-2.5 py-1.5 border border-slate-300/80 bg-white/80 rounded-lg"
             />
             <select
               value={uploadMeta.is_biological}
               onChange={(e) => setUploadMeta({ ...uploadMeta, is_biological: e.target.value as any })}
-              className="px-2.5 py-1.5 border border-slate-300 rounded"
+              className="px-2.5 py-1.5 border border-slate-300/80 bg-white/80 rounded-lg"
             >
               <option value="biological">انسان (بیولوژیک)</option>
               <option value="scrambled">درهم‌ریخته (کنترل)</option>
@@ -362,10 +358,10 @@ export function StimulusLibraryPanel({ actorRole }: Props) {
               placeholder="منبع / لایسنس علمی (مانند BioMotionLab / Lab)"
               value={uploadMeta.license_source}
               onChange={(e) => setUploadMeta({ ...uploadMeta, license_source: e.target.value })}
-              className="col-span-2 px-2.5 py-1.5 border border-slate-300 rounded"
+              className="col-span-2 px-2.5 py-1.5 border border-slate-300/80 bg-white/80 rounded-lg"
             />
           </div>
-          <label className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold bg-blue-700 text-white rounded hover:bg-blue-800 cursor-pointer">
+          <label className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold bg-slate-900 text-white rounded-xl hover:bg-slate-800 cursor-pointer">
             <Upload className="w-3.5 h-3.5" />
             انتخاب و استخراج خودکار سینماتیک محرک
             <input
@@ -383,13 +379,13 @@ export function StimulusLibraryPanel({ actorRole }: Props) {
 
       {/* Library Table + Preview/Answers Inspector */}
       <div className="grid grid-cols-1 lg:grid-cols-5 gap-6 items-start">
-        <div className="lg:col-span-3 border border-slate-200 bg-white rounded-md overflow-hidden">
-          <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between">
+        <div className="lg:col-span-3 glass-card rounded-2xl overflow-hidden">
+          <div className="px-4 py-3 border-b border-slate-200/70 flex items-center justify-between">
             <span className="text-sm font-semibold text-slate-900">فهرست محرک‌های ثبت‌شده ({stimuli.length})</span>
           </div>
           <div className="overflow-x-auto">
             <table className="min-w-full text-xs tabular-nums">
-              <thead className="bg-slate-50 border-b border-slate-200">
+              <thead className="bg-slate-100/70 border-b border-slate-200/70">
                 <tr>
                   <th className="text-right px-3 py-2">شناسه</th>
                   <th className="text-right px-3 py-2">نوع / حرکت</th>
@@ -451,7 +447,7 @@ export function StimulusLibraryPanel({ actorRole }: Props) {
                 fps={selected.fps || 30}
                 title={`پیش‌نمایش پژوهشگر: ${selected.stimulus_id}`}
               />
-              <div className="border border-slate-200 bg-white rounded-md p-4 space-y-3 text-xs">
+              <div className="glass-card rounded-2xl p-4 space-y-3 text-xs">
                 <div className="flex items-center justify-between">
                   <span className="font-semibold text-slate-900">پاسخ‌های صحیح مرجع (مخفی از شرکت‌کننده)</span>
                   <button

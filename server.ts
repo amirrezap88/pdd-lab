@@ -1,22 +1,65 @@
+import 'dotenv/config';
 import express from 'express';
 import { createServer as createViteServer } from 'vite';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import {
+  assertGeminiKeyConfigured,
+  formatGeminiApiError,
+  generateQ1ResponsesViaGemini,
+  getGeminiConfigurationSummary,
+} from './serverGemini';
 
 const PORT = 3000;
 const WORKDIR = process.cwd();
 const WEB_OUT_DIR = path.join(WORKDIR, 'outputs', 'web_run');
 const UPLOAD_DIR = path.join(WORKDIR, 'outputs', 'uploads');
+const PYLIBS_DIR = path.join(WORKDIR, '.pylibs');
 
 fs.mkdirSync(WEB_OUT_DIR, { recursive: true });
 fs.mkdirSync(UPLOAD_DIR, { recursive: true });
 
+function resolvePythonBin(): string {
+  const candidates = [
+    path.join(WORKDIR, '.venv', 'bin', 'python3'),
+    path.join(WORKDIR, '.venv', 'Scripts', 'python.exe'),
+  ];
+  for (const c of candidates) {
+    if (fs.existsSync(c)) return c;
+  }
+  return process.platform === 'win32' ? 'python' : 'python3';
+}
+
+function buildPythonPath(): string {
+  const parts = [WORKDIR];
+  if (fs.existsSync(PYLIBS_DIR)) {
+    parts.push(PYLIBS_DIR);
+  }
+  if (process.env.PYTHONPATH) {
+    parts.push(process.env.PYTHONPATH);
+  }
+  return parts.join(path.delimiter);
+}
+
+function extractPythonErrorMessage(stderr: string, code: number | null): string {
+  const trimmed = stderr.trim();
+  if (!trimmed) return `Python exited with code ${code}`;
+  const lines = trimmed
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  const lastLine = lines[lines.length - 1] || trimmed;
+  // Strip common Python exception prefixes so user-facing alerts stay clean & readable
+  return lastLine.replace(/^(?:[A-Za-z_][A-Za-z0-9_.]*(?:Error|Exception)):\s*/, '') || lastLine;
+}
+
 function runPythonJson(script: string, payload: unknown): Promise<any> {
   return new Promise((resolve, reject) => {
-    const proc = spawn('python3', ['-c', script], {
+    const pyBin = resolvePythonBin();
+    const proc = spawn(pyBin, ['-c', script], {
       cwd: WORKDIR,
-      env: { ...process.env, PYTHONPATH: WORKDIR },
+      env: { ...process.env, PYTHONPATH: buildPythonPath(), MPLBACKEND: 'Agg' },
     });
 
     let stdout = '';
@@ -31,7 +74,10 @@ function runPythonJson(script: string, payload: unknown): Promise<any> {
     proc.on('error', (err) => reject(err));
     proc.on('close', (code) => {
       if (code !== 0) {
-        return reject(new Error(stderr.trim() || `Python exited with code ${code}`));
+        if (stderr.trim()) {
+          console.error('[python stderr]', stderr.trim());
+        }
+        return reject(new Error(extractPythonErrorMessage(stderr, code)));
       }
       try {
         const lines = stdout.trim().split('\n');
@@ -50,6 +96,98 @@ function runPythonJson(script: string, payload: unknown): Promise<any> {
 async function startServer() {
   const app = express();
   app.use(express.json({ limit: '50mb' }));
+
+  const findDropInFont = (prefixes: string[], exts: string[]) => {
+    const dirs = [path.join(WORKDIR, 'public', 'fonts'), path.join(WORKDIR, 'resources', 'fonts')];
+    for (const dir of dirs) {
+      if (!fs.existsSync(dir)) continue;
+      const files = fs.readdirSync(dir);
+      for (const f of files) {
+        const lower = f.toLowerCase();
+        if (prefixes.some((p) => lower.startsWith(p)) && exts.some((e) => lower.endsWith(e))) {
+          return { dir, filename: f, ext: path.extname(f).toLowerCase() };
+        }
+      }
+    }
+    return null;
+  };
+
+  app.get('/fonts/doran.css', (_req, res) => {
+    res.setHeader('Content-Type', 'text/css; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-store');
+    const dirs = [path.join(WORKDIR, 'public', 'fonts'), path.join(WORKDIR, 'resources', 'fonts')];
+    const rules: string[] = [];
+    const seen = new Set<string>();
+    const weightMap: Array<[RegExp, number]> = [
+      [/extrabold|black|heavy/i, 800],
+      [/bold/i, 700],
+      [/semibold|demibold/i, 600],
+      [/medium/i, 500],
+      [/light/i, 300],
+      [/regular|normal/i, 400],
+    ];
+    const fmtMap: Record<string, string> = {
+      '.woff2': 'woff2',
+      '.woff': 'woff',
+      '.ttf': 'truetype',
+      '.otf': 'opentype',
+    };
+    for (const dir of dirs) {
+      if (!fs.existsSync(dir)) continue;
+      for (const fname of fs.readdirSync(dir)) {
+        const lower = fname.toLowerCase();
+        const ext = path.extname(lower);
+        if (!lower.includes('doran') || !(ext in fmtMap)) continue;
+        let weight = 400;
+        for (const [rx, w] of weightMap) {
+          if (rx.test(lower)) {
+            weight = w;
+            break;
+          }
+        }
+        const key = `${weight}:${ext}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const urlBase = dir.includes(`${path.sep}resources${path.sep}`) ? '/resources-fonts' : '/fonts';
+        rules.push(
+          `@font-face { font-family: 'Doran'; font-weight: ${weight}; font-style: normal; font-display: swap; src: url('${urlBase}/${encodeURIComponent(fname)}') format('${fmtMap[ext]}'); }`
+        );
+      }
+    }
+    res.send(
+      rules.length > 0
+        ? rules.join('\n')
+        : '/* No local Doran font files found yet; system Doran (if installed) or Vazirmatn fallback active. */'
+    );
+  });
+
+  app.use('/resources-fonts', express.static(path.join(WORKDIR, 'resources', 'fonts')));
+
+  app.get('/api/fonts-status', (_req, res) => {
+    const doranHit = findDropInFont(['doran'], ['.woff2', '.woff', '.ttf', '.otf']);
+    const bnazHit = findDropInFont(['bnazanin', 'b-nazanin', 'b_nazanin', 'nazanin'], ['.ttf', '.otf']);
+    res.json({
+      doran_installed_file: doranHit ? doranHit.filename : null,
+      bnazanin_installed_file: bnazHit ? bnazHit.filename : null,
+      vazirmatn_ready: fs.existsSync(path.join(WORKDIR, 'resources', 'fonts', 'Vazirmatn-Regular.ttf')),
+    });
+  });
+
+  app.get('/api/health', async (_req, res) => {
+    try {
+      const check = await runPythonJson(
+        `import json, numpy, cv2; print(json.dumps({"ok": True, "numpy": numpy.__version__, "cv2": cv2.__version__}))`,
+        {}
+      );
+      res.json({
+        ...check,
+        python: resolvePythonBin(),
+        pylibs_active: fs.existsSync(PYLIBS_DIR),
+      });
+    } catch (err: any) {
+      res.status(500).json({ ok: false, error: err.message });
+    }
+  });
 
   app.get('/api/defaults', async (_req, res) => {
     try {
@@ -278,37 +416,45 @@ print(json.dumps(report, default=str))
 
   app.get('/api/artifacts/pdf', (_req, res) => {
     const p = path.join(WEB_OUT_DIR, 'PDD_Biological_Motion_Report.pdf');
-    if (!fs.existsSync(p)) return res.status(404).send('PDF not generated yet');
+    if (!fs.existsSync(p)) return res.status(404).json({ error: 'گزارش PDF انگلیسی هنوز تولید نشده است.' });
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Cache-Control', 'no-store');
     res.download(p, 'PDD_Biological_Motion_Report.pdf');
   });
 
   app.get('/api/artifacts/pdf-fa', (_req, res) => {
     const p = path.join(WEB_OUT_DIR, 'PDD_Biological_Motion_Report_fa.pdf');
-    if (!fs.existsSync(p)) return res.status(404).send('Persian PDF not generated yet');
+    if (!fs.existsSync(p)) return res.status(404).json({ error: 'گزارش PDF فارسی هنوز تولید نشده است.' });
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Cache-Control', 'no-store');
     res.download(p, 'PDD_Biological_Motion_Report_fa.pdf');
   });
 
   app.get('/api/artifacts/markdown', (_req, res) => {
     const p = path.join(WEB_OUT_DIR, 'report.md');
-    if (!fs.existsSync(p)) return res.status(404).send('Markdown report not found');
+    if (!fs.existsSync(p)) return res.status(404).json({ error: 'فایل Markdown هنوز تولید نشده است.' });
+    res.setHeader('Cache-Control', 'no-store');
     res.download(p, 'report.md');
   });
 
   app.get('/api/artifacts/markdown-fa', (_req, res) => {
     const p = path.join(WEB_OUT_DIR, 'report_fa.md');
-    if (!fs.existsSync(p)) return res.status(404).send('Persian Markdown report not found');
+    if (!fs.existsSync(p)) return res.status(404).json({ error: 'فایل Markdown فارسی هنوز تولید نشده است.' });
+    res.setHeader('Cache-Control', 'no-store');
     res.download(p, 'report_fa.md');
   });
 
   app.get('/api/artifacts/html-fa', (_req, res) => {
     const p = path.join(WEB_OUT_DIR, 'report_fa.html');
-    if (!fs.existsSync(p)) return res.status(404).send('Persian HTML report not found');
+    if (!fs.existsSync(p)) return res.status(404).json({ error: 'فایل HTML فارسی هنوز تولید نشده است.' });
+    res.setHeader('Cache-Control', 'no-store');
     res.download(p, 'report_fa.html');
   });
 
   app.get('/api/artifacts/json', (_req, res) => {
     const p = path.join(WEB_OUT_DIR, 'report.json');
-    if (!fs.existsSync(p)) return res.status(404).send('JSON report not found');
+    if (!fs.existsSync(p)) return res.status(404).json({ error: 'فایل JSON هنوز تولید نشده است.' });
+    res.setHeader('Cache-Control', 'no-store');
     res.download(p, 'report.json');
   });
 
@@ -353,6 +499,90 @@ print(json.dumps(out, default=str))
     }
   });
 
+  app.get('/api/study/ai-status', (_req, res) => {
+    const cfg = getGeminiConfigurationSummary();
+    res.json({
+      ok: true,
+      key_configured: cfg.keyConfigured,
+      model: cfg.model,
+      note_fa: cfg.keyConfigured
+        ? 'کلید API تنظیم شده است؛ در صورت فعال بودن دسترسی بین‌الملل (VPN) مدل Gemini پاسخ تشریحی سوال اول را تولید می‌کند.'
+        : 'کلید Gemini API تنظیم نشده است؛ تمام بخش‌های نرم‌افزار و تولید آفلاین سوال اول بدون نیاز به فیلترشکن آماده کار هستند.',
+    });
+  });
+
+  app.post('/api/study/ai-generate-q1', async (req, res) => {
+    try {
+      assertGeminiKeyConfigured();
+      const body = req.body || {};
+      const actorRole = String(req.headers['x-actor-role'] || body.actorRole || 'researcher');
+      const participantId = body.participantId ? String(body.participantId) : undefined;
+      const includeSynthetic = body.includeSynthetic !== undefined ? Boolean(body.includeSynthetic) : true;
+      const includePractice = body.includePractice !== undefined ? Boolean(body.includePractice) : true;
+
+      const contexts = await runPythonJson(
+        `
+import json, sys
+from study_core.api_dispatch import dispatch_study_action
+req = json.load(sys.stdin)
+out = dispatch_study_action("q1_collect_contexts", req.get("payload") or {}, actor_role=req.get("actor_role", "researcher"))
+print(json.dumps(out, default=str))
+`,
+        {
+          payload: {
+            participant_id: participantId || null,
+            include_synthetic: includeSynthetic,
+            include_practice: includePractice,
+          },
+          actor_role: actorRole,
+        }
+      );
+
+      if (!contexts.participants || contexts.participants.length === 0) {
+        return res.json({
+          ok: false,
+          vpn_required: false,
+          code: 'NO_PARTICIPANTS',
+          message: 'هنوز هیچ آزمونی برای تولید پاسخ تشریحی ثبت نشده است؛ ابتدا کوهورت یا آزمون شرکت‌کننده را بسازید.',
+        });
+      }
+
+      const generated = await generateQ1ResponsesViaGemini(contexts.participants);
+      const applied = await runPythonJson(
+        `
+import json, sys
+from study_core.api_dispatch import dispatch_study_action
+req = json.load(sys.stdin)
+out = dispatch_study_action("q1_apply_ai_texts", req.get("payload") or {}, actor_role=req.get("actor_role", "researcher"))
+print(json.dumps(out, default=str))
+`,
+        {
+          payload: {
+            items: generated.items,
+            model_name: generated.model,
+          },
+          actor_role: actorRole,
+        }
+      );
+
+      res.json({
+        ok: true,
+        model: generated.model,
+        participant_count: generated.participantCount,
+        updated_count: applied.updated_count,
+        samples: applied.samples || [],
+      });
+    } catch (err: any) {
+      const formatted = formatGeminiApiError(err);
+      res.json({
+        ok: false,
+        vpn_required: formatted.vpnRequired,
+        code: formatted.code,
+        message: formatted.message,
+      });
+    }
+  });
+
   app.post('/api/study/:action', async (req, res) => {
     try {
       const action = String(req.params.action || '').trim();
@@ -361,6 +591,7 @@ print(json.dumps(out, default=str))
       }
       const actorRole = String(req.headers['x-actor-role'] || req.body?.actorRole || 'researcher');
       const payload = req.body?.payload ?? req.body ?? {};
+
       const data = await runPythonJson(
         `
 import json, sys
@@ -371,6 +602,7 @@ print(json.dumps(out, default=str))
 `,
         { action, payload, actor_role: actorRole }
       );
+
       res.json(data);
     } catch (err: any) {
       res.status(400).json({ error: err.message });
@@ -388,21 +620,38 @@ print(json.dumps(out, default=str))
 
   app.get('/api/study/export/:kind', (req, res) => {
     const kind = String(req.params.kind || '');
-    const map: Record<string, [string, string]> = {
-      xlsx: [path.join(STUDY_EXPORT_DIR, 'PDD_Human_Behavioral_Study_Export.xlsx'), 'PDD_Human_Behavioral_Study_Export.xlsx'],
-      'raw-csv': [path.join(STUDY_EXPORT_DIR, 'study_raw_responses.csv'), 'study_raw_responses.csv'],
-      'cleaned-csv': [path.join(STUDY_EXPORT_DIR, 'study_cleaned_participant_summary.csv'), 'study_cleaned_participant_summary.csv'],
-      'stats-csv': [path.join(STUDY_EXPORT_DIR, 'study_question_statistics.csv'), 'study_question_statistics.csv'],
-      'pdf-fa': [path.join(STUDY_EXPORT_DIR, 'PDD_Behavioral_Study_Report_fa.pdf'), 'PDD_Behavioral_Study_Report_fa.pdf'],
-      'pdf-en': [path.join(STUDY_EXPORT_DIR, 'PDD_Behavioral_Study_Report_en.pdf'), 'PDD_Behavioral_Study_Report_en.pdf'],
-      'html-fa': [path.join(STUDY_EXPORT_DIR, 'PDD_Behavioral_Study_Report_fa.html'), 'PDD_Behavioral_Study_Report_fa.html'],
+    const map: Record<string, [string, string, string]> = {
+      xlsx: [
+        path.join(STUDY_EXPORT_DIR, 'PDD_Human_Behavioral_Study_Export.xlsx'),
+        'PDD_Human_Behavioral_Study_Export.xlsx',
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      ],
+      'raw-csv': [path.join(STUDY_EXPORT_DIR, 'study_raw_responses.csv'), 'study_raw_responses.csv', 'text/csv; charset=utf-8'],
+      'cleaned-csv': [
+        path.join(STUDY_EXPORT_DIR, 'study_cleaned_participant_summary.csv'),
+        'study_cleaned_participant_summary.csv',
+        'text/csv; charset=utf-8',
+      ],
+      'stats-csv': [
+        path.join(STUDY_EXPORT_DIR, 'study_question_statistics.csv'),
+        'study_question_statistics.csv',
+        'text/csv; charset=utf-8',
+      ],
+      'pdf-fa': [path.join(STUDY_EXPORT_DIR, 'PDD_Behavioral_Study_Report_fa.pdf'), 'PDD_Behavioral_Study_Report_fa.pdf', 'application/pdf'],
+      'pdf-en': [path.join(STUDY_EXPORT_DIR, 'PDD_Behavioral_Study_Report_en.pdf'), 'PDD_Behavioral_Study_Report_en.pdf', 'application/pdf'],
+      'html-fa': [path.join(STUDY_EXPORT_DIR, 'PDD_Behavioral_Study_Report_fa.html'), 'PDD_Behavioral_Study_Report_fa.html', 'text/html; charset=utf-8'],
+      'html-en': [path.join(STUDY_EXPORT_DIR, 'PDD_Behavioral_Study_Report_en.html'), 'PDD_Behavioral_Study_Report_en.html', 'text/html; charset=utf-8'],
+      'md-fa': [path.join(STUDY_EXPORT_DIR, 'PDD_Behavioral_Study_Report_fa.md'), 'PDD_Behavioral_Study_Report_fa.md', 'text/markdown; charset=utf-8'],
+      'md-en': [path.join(STUDY_EXPORT_DIR, 'PDD_Behavioral_Study_Report_en.md'), 'PDD_Behavioral_Study_Report_en.md', 'text/markdown; charset=utf-8'],
     };
     const hit = map[kind];
-    if (!hit) return res.status(404).send('Unknown export kind');
-    const [filePath, dlName] = hit;
+    if (!hit) return res.status(404).json({ error: 'نوع فایل درخواستی معتبر نیست.' });
+    const [filePath, dlName, mime] = hit;
     if (!filePath.startsWith(STUDY_EXPORT_DIR) || !fs.existsSync(filePath)) {
-      return res.status(404).send('Study export file not generated yet');
+      return res.status(404).json({ error: 'فایل خروجی هنوز تولید نشده است؛ لطفاً ابتدا بسته خروجی را بسازید.' });
     }
+    res.setHeader('Content-Type', mime);
+    res.setHeader('Cache-Control', 'no-store');
     res.download(filePath, dlName);
   });
 

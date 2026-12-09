@@ -44,6 +44,8 @@ export function BehavioralExperimentRunner({ actorRole, preselectedParticipantId
   // Fullscreen & crash recovery
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const elapsedBeforePauseMsRef = useRef<number>(0);
+  const itiTimerRef = useRef<number | null>(null);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
   const [recoverableSessionId, setRecoverableSessionId] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -99,9 +101,17 @@ export function BehavioralExperimentRunner({ actorRole, preselectedParticipantId
     : [];
   const currentStimulus: ParticipantSafeStimulus | null = activeList[trialIndex] || null;
 
-  // Stimulus black-background crisp dot renderer (exact native FPS timing + H.264 probe)
   useEffect(() => {
-    if (stage !== 'stimulus' || !currentStimulus || isPaused) return;
+    return () => {
+      if (itiTimerRef.current !== null) {
+        window.clearTimeout(itiTimerRef.current);
+      }
+    };
+  }, []);
+
+  // Stimulus black-background crisp dot renderer (exact native FPS timing + H.264 probe + pause/resume preservation)
+  useEffect(() => {
+    if (stage !== 'stimulus' || !currentStimulus) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
@@ -115,35 +125,17 @@ export function BehavioralExperimentRunner({ actorRole, preselectedParticipantId
       return;
     }
 
-    // Background async check that MP4 video asset also resolves cleanly on server
-    fetch(getStudyVideoUrl(currentStimulus.stimulus_id), { method: 'HEAD' }).then(
-      (r) => {
-        if (!r.ok) {
-          setVideoLoadOk(false);
-          setVideoErrMsg(`HTTP ${r.status} loading MP4`);
-        }
-      },
-      () => {
-        // Fallback already renders trajectories cleanly on canvas
-      }
-    );
-
     const fps = currentStimulus.fps || 30;
     const frameIntervalMs = 1000 / fps;
-    const t0 = performance.now();
-    setVideoStartedMs(t0);
-    setPlaybackDone(false);
-
-    let rafId = 0;
-    let finished = false;
 
     const drawFrame = (fIdx: number) => {
+      const safeIdx = Math.max(0, Math.min(frames.length - 1, fIdx));
       const w = canvas.width;
       const h = canvas.height;
       ctx.fillStyle = '#000000';
       ctx.fillRect(0, 0, w, h);
 
-      const pts = frames[fIdx] || [];
+      const pts = frames[safeIdx] || [];
       const sx = w / Math.max(1, currentStimulus.width || 480);
       const sy = h / Math.max(1, currentStimulus.height || 480);
       const rad = Math.max(3.5, (currentStimulus.dot_radius || 4) * ((sx + sy) * 0.5));
@@ -158,12 +150,45 @@ export function BehavioralExperimentRunner({ actorRole, preselectedParticipantId
       }
     };
 
+    if (isPaused) {
+      drawFrame(Math.floor(elapsedBeforePauseMsRef.current / frameIntervalMs));
+      return;
+    }
+
+    // Background async check that MP4 video asset also resolves cleanly on server on initial trial play
+    if (elapsedBeforePauseMsRef.current === 0) {
+      fetch(getStudyVideoUrl(currentStimulus.stimulus_id), { method: 'HEAD' }).then(
+        (r) => {
+          if (!r.ok) {
+            setVideoLoadOk(false);
+            setVideoErrMsg(`HTTP ${r.status} loading MP4`);
+          }
+        },
+        () => {
+          // Fallback already renders trajectories cleanly on canvas
+        }
+      );
+    }
+
+    const resumeOffset = elapsedBeforePauseMsRef.current;
+    const startOrigin = performance.now() - resumeOffset;
+    if (resumeOffset === 0) {
+      setVideoStartedMs(startOrigin);
+    }
+    setPlaybackDone(false);
+
+    let rafId = 0;
+    let finished = false;
+    let lastElapsed = resumeOffset;
+
     const tick = (now: number) => {
-      const elapsed = now - t0;
+      const elapsed = now - startOrigin;
+      lastElapsed = elapsed;
       const fIdx = Math.floor(elapsed / frameIntervalMs);
       if (fIdx >= frames.length) {
         if (!finished) {
           finished = true;
+          elapsedBeforePauseMsRef.current = 0;
           setVideoEndedMs(now);
           setPlaybackDone(true);
         }
@@ -174,7 +199,12 @@ export function BehavioralExperimentRunner({ actorRole, preselectedParticipantId
     };
 
     rafId = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(rafId);
+    return () => {
+      cancelAnimationFrame(rafId);
+      if (!finished) {
+        elapsedBeforePauseMsRef.current = lastElapsed;
+      }
+    };
   }, [stage, currentStimulus, replayCount, isPaused]);
 
   async function toggleFullscreen() {
@@ -224,6 +254,11 @@ export function BehavioralExperimentRunner({ actorRole, preselectedParticipantId
   }
 
   function beginTrial(practice: boolean, idx: number) {
+    if (itiTimerRef.current !== null) {
+      window.clearTimeout(itiTimerRef.current);
+      itiTimerRef.current = null;
+    }
+    elapsedBeforePauseMsRef.current = 0;
     setIsPracticePhase(practice);
     setTrialIndex(idx);
     setReplayCount(0);
@@ -234,6 +269,7 @@ export function BehavioralExperimentRunner({ actorRole, preselectedParticipantId
     setCollectedResponses([]);
     setQIndex(0);
     setTextDraft('');
+    setPlaybackDone(false);
     setIsPaused(false);
     setStage('stimulus');
   }
@@ -303,11 +339,11 @@ export function BehavioralExperimentRunner({ actorRole, preselectedParticipantId
       if (isPracticePhase) {
         if (trialIndex + 1 < nextSess.practice_stimuli.length) {
           setStage('iti');
-          setTimeout(() => beginTrial(true, trialIndex + 1), 650);
+          itiTimerRef.current = window.setTimeout(() => beginTrial(true, trialIndex + 1), 650);
         } else {
           // Practice completed; transition cleanly to first main trial
           setStage('iti');
-          setTimeout(() => beginTrial(false, nextSess.current_trial_index), 900);
+          itiTimerRef.current = window.setTimeout(() => beginTrial(false, nextSess.current_trial_index), 900);
         }
       } else {
         if (nextSess.status === 'completed' || trialIndex + 1 >= nextSess.main_stimuli.length) {
@@ -315,7 +351,7 @@ export function BehavioralExperimentRunner({ actorRole, preselectedParticipantId
           setStage('finished');
         } else {
           setStage('iti');
-          setTimeout(() => beginTrial(false, trialIndex + 1), 650);
+          itiTimerRef.current = window.setTimeout(() => beginTrial(false, trialIndex + 1), 650);
         }
       }
     } catch (e: any) {
@@ -327,6 +363,10 @@ export function BehavioralExperimentRunner({ actorRole, preselectedParticipantId
 
   async function handleAbortSession() {
     if (!session) return;
+    if (itiTimerRef.current !== null) {
+      window.clearTimeout(itiTimerRef.current);
+      itiTimerRef.current = null;
+    }
     try {
       await apiStudyAction(
         'session_status',
@@ -342,29 +382,29 @@ export function BehavioralExperimentRunner({ actorRole, preselectedParticipantId
   }
 
   return (
-    <div ref={containerRef} className="space-y-6 bg-slate-50 rounded-md">
+    <div ref={containerRef} className="space-y-6 rounded-2xl">
       {/* Experimenter Setup View */}
       {stage === 'setup' && (
         <div className="space-y-6">
           <div>
-            <h1 className="text-xl font-bold text-slate-900">۱۲. اجرای آزمایش رفتاری انسانی (محیط ایزوله شرکت‌کننده)</h1>
-            <p className="text-xs text-slate-500 mt-1">
+            <h1 className="text-xl font-bold text-slate-900">اجرای آزمایش رفتاری انسانی (محیط ایزوله شرکت‌کننده)</h1>
+            <p className="text-xs text-slate-600 mt-1">
               پس از شروع آزمایش، محیط نمایش به حالت کاملاً بدون حواس‌پرتی تغییر می‌کند و هیچ پاسخ صحیح یا برچسب تشخیصی نمایش داده نمی‌شود.
             </p>
           </div>
 
-          {err && <div className="border border-rose-300 bg-rose-50 text-rose-900 px-4 py-2.5 rounded text-xs">{err}</div>}
+          {err && <div className="glass-card border-rose-300 bg-rose-50/80 text-rose-900 px-4 py-2.5 rounded-xl text-xs">{err}</div>}
 
           {recoverableSessionId && (
-            <div className="border border-blue-300 bg-blue-50 rounded-md p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
-              <span className="text-blue-900 font-medium">
+            <div className="glass-tint-sky rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
+              <span className="text-sky-950 font-medium">
                 یک نشست ناتمام قبلی (<span className="font-mono" dir="ltr">{recoverableSessionId}</span>) برای بازیابی ایمن موجود است.
               </span>
               <div className="flex gap-2">
                 <button
                   type="button"
                   onClick={() => void handleStartOrResume(recoverableSessionId)}
-                  className="px-3 py-1.5 bg-blue-700 text-white rounded font-semibold hover:bg-blue-800"
+                  className="px-3 py-1.5 bg-teal-700 text-white rounded-lg font-semibold hover:bg-teal-800"
                 >
                   بازیابی و ادامه نشست ناتمام
                 </button>
@@ -374,7 +414,7 @@ export function BehavioralExperimentRunner({ actorRole, preselectedParticipantId
                     window.localStorage.removeItem(ACTIVE_SESSION_STORAGE_KEY);
                     setRecoverableSessionId(null);
                   }}
-                  className="px-3 py-1.5 border border-blue-300 bg-white text-blue-900 rounded"
+                  className="px-3 py-1.5 border border-sky-300 bg-white/80 text-sky-950 rounded-lg"
                 >
                   نادیده گرفتن
                 </button>
@@ -382,31 +422,39 @@ export function BehavioralExperimentRunner({ actorRole, preselectedParticipantId
             </div>
           )}
 
-          <div className="border border-slate-200 bg-white rounded-md p-6 space-y-4">
+          <div className="glass-card rounded-2xl p-6 space-y-4">
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
               <div>
                 <label className="block font-medium text-slate-700 mb-1">انتخاب شرکت‌کننده واجد شرایط</label>
                 <select
                   value={selectedPid}
                   onChange={(e) => setSelectedPid(e.target.value)}
-                  className="w-full px-3 py-2 border border-slate-300 rounded bg-white"
+                  className="w-full px-3 py-2 border border-slate-300/80 rounded-lg bg-white/85"
                 >
                   <option value="">-- انتخاب کنید --</option>
-                  {participants.map((p) => (
-                    <option key={p.participant_id} value={p.participant_id}>
-                      {p.participant_id} ({p.group_type}) {p.is_synthetic_test ? '[TEST/SYNTHETIC]' : ''}
-                    </option>
-                  ))}
+                  {participants.map((p) => {
+                    const completed = Boolean(p.sessions?.some((s) => s.status === 'completed'));
+                    return (
+                      <option key={p.participant_id} value={p.participant_id}>
+                        {p.participant_id} ({p.group_type})
+                        {completed ? ' — ✓ تکمیل‌شده' : ''}
+                        {!p.consent_confirmed ? ' — ⚠ بدون رضایت‌نامه' : ''}
+                        {p.is_synthetic_test ? ' [TEST/SYNTHETIC]' : ''}
+                      </option>
+                    );
+                  })}
                 </select>
               </div>
               <div>
-                <label className="block font-medium text-slate-700 mb-1">بذر تصادفی ترتیب محرک‌ها (Random Seed)</label>
+                <label className="block font-medium text-slate-700 mb-1">
+                  بذر تصادفی ترتیب محرک‌ها (<bdi dir="ltr">Random Seed</bdi>)
+                </label>
                 <input
                   type="number"
                   dir="ltr"
                   value={randomSeed}
                   onChange={(e) => setRandomSeed(Number(e.target.value))}
-                  className="w-full px-3 py-2 border border-slate-300 rounded font-mono"
+                  className="w-full px-3 py-2 border border-slate-300/80 bg-white/85 rounded-lg font-mono"
                 />
               </div>
             </div>
@@ -416,7 +464,7 @@ export function BehavioralExperimentRunner({ actorRole, preselectedParticipantId
                 type="button"
                 disabled={!selectedPid}
                 onClick={() => void handleStartOrResume()}
-                className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-semibold bg-blue-700 text-white rounded hover:bg-blue-800 disabled:opacity-50"
+                className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-semibold bg-teal-700 text-white rounded-xl hover:bg-teal-800 disabled:opacity-50 shadow-sm"
               >
                 <Play className="w-3.5 h-3.5" />
                 آغاز نشست آزمایشی شرکت‌کننده
@@ -509,8 +557,10 @@ export function BehavioralExperimentRunner({ actorRole, preselectedParticipantId
                   <button
                     type="button"
                     onClick={() => {
+                      if (!isPaused) {
+                        setPauseCount((c) => c + 1);
+                      }
                       setIsPaused((p) => !p);
-                      setPauseCount((c) => c + 1);
                     }}
                     className="inline-flex items-center gap-1.5 px-4 py-2 rounded bg-slate-800 hover:bg-slate-700 text-slate-200"
                   >
@@ -530,6 +580,8 @@ export function BehavioralExperimentRunner({ actorRole, preselectedParticipantId
                       <button
                         type="button"
                         onClick={() => {
+                          elapsedBeforePauseMsRef.current = 0;
+                          setIsPaused(false);
                           setReplayCount((c) => c + 1);
                           setPlaybackDone(false);
                         }}

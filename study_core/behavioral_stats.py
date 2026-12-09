@@ -182,6 +182,10 @@ def compute_behavioral_analysis(
             p.cognitive_test_name,
             p.cognitive_score,
             p.age,
+            p.sex,
+            p.education_years,
+            p.disease_stage,
+            p.medication_state,
             p.is_synthetic_test AS participant_synthetic,
             t.is_practice,
             t.replay_count,
@@ -411,16 +415,32 @@ def compute_behavioral_analysis(
         )
 
     # Q1 open-ended qualitative table
+    q2_by_trial = {
+        str(r["trial_id"]): (
+            "(بی‌پاسخ)" if r["is_missing"] else str(r["selected_answer_raw"] or "")
+        )
+        for r in all_rows
+        if r["question_id"] == "q2"
+    }
     q1_responses = [
         {
             "response_id": r["response_id"],
             "participant_id": r["participant_id"],
             "group_type": r["group_type"],
+            "age": r["age"],
+            "sex": r["sex"],
+            "education_years": r["education_years"],
+            "cognitive_test_name": r["cognitive_test_name"],
+            "cognitive_score": r["cognitive_score"],
+            "disease_stage": r["disease_stage"],
+            "medication_state": r["medication_state"],
             "stimulus_id": r["stimulus_id"],
             "stimulus_title": r["title_fa"],
             "is_biological": r["is_biological"],
+            "ans_q2": q2_by_trial.get(str(r["trial_id"]), ""),
             "free_text_raw": r["free_text_raw"],
             "reaction_time_ms": r["reaction_time_ms"],
+            "timing_method": r["timing_method"],
             "qualitative_category": r["qualitative_category"],
             "qualitative_coder": r["qualitative_coder"],
             "qualitative_note": r["qualitative_note"],
@@ -443,8 +463,8 @@ def compute_behavioral_analysis(
         )
     if real_hc_with_data < int(settings["target_hc"]) or real_pdd_with_data < int(settings["target_pdd"]):
         warnings.append(
-            f"تحلیل اکتشافی با حجم نمونه فعلی (HC={real_hc_with_data}/{settings['target_hc']}، PDD={real_pdd_with_data}/{settings['target_pdd']}). "
-            "طرح نامتعادل ۵ سالم در برابر ۲۰ بیمار توان آماری محدودی دارد و نتایج باید با احتیاط تفسیر شوند."
+            f"تحلیل اکتشافی با حجم نمونه واقعی فعلی (HC={real_hc_with_data}/{settings['target_hc']}، PDD={real_pdd_with_data}/{settings['target_pdd']}). "
+            f"طرح نامتعادل {settings['target_hc']} سالم در برابر {settings['target_pdd']} بیمار توان آماری محدودی دارد و نتایج باید با احتیاط تفسیر شوند."
         )
 
     return {

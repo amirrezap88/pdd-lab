@@ -1,5 +1,0 @@
-﻿metric,hc_n_subjects,pdd_n_subjects,hc_mean,hc_median,hc_sd,pdd_mean,pdd_median,pdd_sd,test_used,assumption_notes,statistic,p_value,effect_size_name,effect_size,diff_hc_minus_pdd,ci95_diff,question_id,question_title,n_total_responses,n_scored_valid,n_missing_or_aborted,n_not_applicable
-q2_accuracy,0,0,,,,,,,insufficient_subjects,برای آزمون آماری بین‌گروهی حداقل ۲ شرکت‌کننده با داده معتبر در هر گروه مورد نیاز است.,,,n/a,,,,q2,تشخیص حرکت انسان (بله/خیر),0,0,0,0
-q3_accuracy,0,0,,,,,,,insufficient_subjects,برای آزمون آماری بین‌گروهی حداقل ۲ شرکت‌کننده با داده معتبر در هر گروه مورد نیاز است.,,,n/a,,,,q3,تشخیص سرعت (آهسته/سریع),0,0,0,0
-q4_accuracy,0,0,,,,,,,insufficient_subjects,برای آزمون آماری بین‌گروهی حداقل ۲ شرکت‌کننده با داده معتبر در هر گروه مورد نیاز است.,,,n/a,,,,q4,تشخیص جهت صفحه (چپ/راست),0,0,0,0
-q5_accuracy,0,0,,,,,,,insufficient_subjects,برای آزمون آماری بین‌گروهی حداقل ۲ شرکت‌کننده با داده معتبر در هر گروه مورد نیاز است.,,,n/a,,,,q5,تشخیص نوع حرکت (راه رفتن/دویدن),0,0,0,0

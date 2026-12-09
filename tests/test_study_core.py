@@ -33,7 +33,7 @@ def test_full_study_lifecycle_isolation_backup_and_exports(tmp_path: Path):
     # 1. Settings & seed 12+2 stimuli
     res_set = dispatch_study_action("settings_get", {}, base_data_dir=base)
     assert res_set["settings"]["target_hc"] == 5
-    assert res_set["settings"]["target_pdd"] == 20
+    assert res_set["settings"]["target_pdd"] == 25
     assert len(res_set["settings"]["questions"]) == 5
 
     seed_res = dispatch_study_action("stimuli_seed", {}, base_data_dir=base)
@@ -240,3 +240,173 @@ def test_full_study_lifecycle_isolation_backup_and_exports(tmp_path: Path):
     assert any(b["filename"] == bak["filename"] for b in baks)
     restored = dispatch_study_action("backup_restore", {"filename": bak["filename"]}, base_data_dir=base)
     assert restored["restored"] is True
+
+
+def test_virtual_cohort_25_pdd_5_hc_auto_exam_and_exports(tmp_path: Path):
+    base = tmp_path / "virt_workspace"
+
+    # Bootstrap automatically creates 25 varied PDD + 5 varied HC and runs all exams
+    boot = dispatch_study_action(
+        "virtual_cohort_bootstrap",
+        {"n_pdd": 25, "n_hc": 5, "seed": 42},
+        base_data_dir=base,
+    )
+    assert boot["skipped_because_existing"] is False
+    assert boot["created_hc"] == 5
+    assert boot["created_pdd"] == 25
+    assert boot["completed_sessions"] == 30
+    assert boot["total_virtual_responses"] >= 30 * 12 * 5
+
+    # Verify clinical heterogeneity across PDD patients
+    parts = dispatch_study_action("participants_list", {"include_synthetic": True}, base_data_dir=base)["participants"]
+    pdd_parts = [p for p in parts if p["group_type"] == "PDD"]
+    hc_parts = [p for p in parts if p["group_type"] == "HC"]
+    assert len(pdd_parts) == 25
+    assert len(hc_parts) == 5
+    assert len({p["age"] for p in pdd_parts}) >= 8
+    assert len({p["cognitive_score"] for p in pdd_parts}) >= 6
+    assert len({p["disease_stage"] for p in pdd_parts}) >= 4
+    assert len({p["medication_state"] for p in pdd_parts}) >= 2
+
+    # Register a manual real participant and verify it is NOT deleted on virtual cohort regeneration
+    manual = dispatch_study_action(
+        "participant_register",
+        {
+            "group_type": "PDD",
+            "consent_confirmed": True,
+            "clinical_diagnosis_confirmed": True,
+            "age": 70,
+            "cognitive_test_name": "MoCA",
+            "cognitive_score": 16,
+            "disease_stage": "H&Y Stage 3",
+            "is_synthetic_test": False,
+        },
+        base_data_dir=base,
+    )["participant"]
+    assert manual["participant_id"] == "PDD-001"
+
+    # Optional model auto-complete on manual participant works
+    auto_one = dispatch_study_action(
+        "participant_auto_complete", {"participant_id": manual["participant_id"]}, base_data_dir=base
+    )
+    assert auto_one["auto_completion"]["status"] == "completed"
+
+    # Regenerate virtual cohort: manual participant PDD-001 stays intact!
+    regen = dispatch_study_action(
+        "virtual_cohort_generate",
+        {"n_pdd": 25, "n_hc": 5, "seed": 99, "overwrite": True},
+        base_data_dir=base,
+    )
+    assert regen["created_pdd"] == 25
+    parts_after = dispatch_study_action("participants_list", {"include_synthetic": True}, base_data_dir=base)["participants"]
+    assert any(p["participant_id"] == "PDD-001" for p in parts_after)
+
+    # Verify statistical aggregation & bundle export with synthetic 5 vs 25 cohort
+    stats = dispatch_study_action("behavioral_analysis", {"include_synthetic": True}, base_data_dir=base)
+    q2 = next(q for q in stats["question_comparisons"] if q["question_id"] == "q2")
+    assert q2["hc_n_subjects"] == 5
+    assert q2["pdd_n_subjects"] >= 25
+    assert q2["hc_mean"] > q2["pdd_mean"]
+
+    exp = dispatch_study_action("export_bundle", {"include_synthetic": True}, base_data_dir=base)
+    assert Path(exp["files"]["xlsx"]).exists()
+    assert Path(exp["files"]["raw_csv"]).exists()
+    assert Path(exp["files"]["pdf_en"]).exists()
+    assert Path(exp["files"]["figures"]["fig_b1_hc_vs_pdd_behavioral.png"]).exists()
+
+
+def test_q1_collect_contexts_and_apply_ai_texts(tmp_path: Path):
+    base = tmp_path / "ai_q1_ws"
+    dispatch_study_action(
+        "virtual_cohort_bootstrap",
+        {"n_pdd": 2, "n_hc": 1, "seed": 7, "include_practice": False},
+        base_data_dir=base,
+    )
+    ctx = dispatch_study_action(
+        "q1_collect_contexts",
+        {"include_synthetic": True, "include_practice": False},
+        base_data_dir=base,
+    )
+    assert len(ctx["participants"]) == 3
+    assert ctx["total_trials"] == 3 * 12
+
+    first_p = ctx["participants"][0]
+    first_trial = first_p["trials"][0]
+    assert first_trial["ans_q2"] in ("بله", "خیر", "(بی‌پاسخ)")
+
+    updates = [
+        {
+            "response_id": first_trial["response_id"],
+            "free_text_raw": "فکر می‌کنم یک نفر به‌کندی به سمت راست راه می‌رود.",
+        }
+    ]
+    applied = dispatch_study_action(
+        "q1_apply_ai_texts",
+        {"items": updates, "model_name": "gemini-4-hydrogen"},
+        base_data_dir=base,
+    )
+    assert applied["updated_count"] == 1
+    assert applied["samples"][0]["timing_method"] == "gemini_ai_q1"
+    assert "به‌کندی" in applied["samples"][0]["free_text_raw"]
+
+    stats = dispatch_study_action("behavioral_analysis", {"include_synthetic": True}, base_data_dir=base)
+    matched = [r for r in stats["q1_qualitative_rows"] if r["response_id"] == first_trial["response_id"]]
+    assert len(matched) == 1
+    assert matched[0]["timing_method"] == "gemini_ai_q1"
+    assert matched[0]["disease_stage"] is not None
+
+    exp = dispatch_study_action("export_bundle", {"include_synthetic": True}, base_data_dir=base)
+    html_fa_text = Path(exp["files"]["html_fa"]).read_text(encoding="utf-8")
+    html_en_text = Path(exp["files"]["html_en"]).read_text(encoding="utf-8")
+    md_fa_text = Path(exp["files"]["md_fa"]).read_text(encoding="utf-8")
+    md_en_text = Path(exp["files"]["md_en"]).read_text(encoding="utf-8")
+
+    assert "بخش ۵: نمونه پاسخ‌های تشریحی سوال اول (Q1)" in html_fa_text
+    assert "gemini_ai_q1" in html_fa_text
+    assert "B Nazanin" in html_fa_text and "12pt" in html_fa_text
+    assert "Times New Roman" in html_en_text and "12pt" in html_en_text
+    assert "واژه‌نامه" in md_fa_text
+    assert "Plain-Language" in md_en_text
+
+    wb = openpyxl.load_workbook(exp["files"]["xlsx"])
+    assert "Plain_Language_Summary" in wb.sheetnames
+
+    pdf_en_bytes = Path(exp["files"]["pdf_en"]).read_bytes()
+    assert pdf_en_bytes.startswith(b"%PDF")
+    if exp["files"].get("pdf_fa"):
+        pdf_fa_bytes = Path(exp["files"]["pdf_fa"]).read_bytes()
+        assert pdf_fa_bytes.startswith(b"%PDF")
+
+
+def test_custom_cohort_sizes_and_offline_q1(tmp_path: Path):
+    base = tmp_path / "custom_cohort_ws"
+
+    # Generate custom size (e.g., 4 PDD + 6 HC) and sync study targets
+    gen = dispatch_study_action(
+        "virtual_cohort_generate",
+        {"n_pdd": 4, "n_hc": 6, "seed": 19, "overwrite": True, "include_practice": False, "sync_targets": True},
+        base_data_dir=base,
+    )
+    assert gen["created_pdd"] == 4
+    assert gen["created_hc"] == 6
+    assert gen["settings"]["target_pdd"] == 4
+    assert gen["settings"]["target_hc"] == 6
+
+    # Generate clinically tailored Q1 open-text answers offline (zero VPN/API needed)
+    off = dispatch_study_action(
+        "q1_generate_offline",
+        {"include_synthetic": True, "include_practice": False, "seed": 21},
+        base_data_dir=base,
+    )
+    assert off["updated_count"] == 10 * 12
+    assert off["model"] == "offline_clinical_synthesizer"
+    assert len(off["samples"]) >= 2
+    assert all(s["timing_method"] == "offline_clinical_q1" for s in off["samples"])
+
+    # Verify exported HTML headings reflect dynamic cohort sizes (4 PDD vs 6 HC)
+    exp = dispatch_study_action("export_bundle", {"include_synthetic": True}, base_data_dir=base)
+    html_en = Path(exp["files"]["html_en"]).read_text(encoding="utf-8")
+    assert "6 Healthy vs 4 PDD" in html_en
+
+
+

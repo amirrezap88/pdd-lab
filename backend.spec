@@ -39,6 +39,7 @@ hiddenimports = (
         "study_core.behavioral_stats",
         "study_core.comparison_engine",
         "study_core.reports_export",
+        "study_core.virtual_cohort",
         "study_core.api_dispatch",
     ]
 )

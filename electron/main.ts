@@ -164,6 +164,15 @@ function startBackend(): Promise<number> {
     const launch = resolveBackendLaunch();
     writeLog('INFO', `Launching backend: ${launch.command} ${launch.args.join(' ')}`);
 
+    const pylibsDir = path.join(app.getAppPath(), '.pylibs');
+    const pythonPathParts = [app.getAppPath()];
+    if (fs.existsSync(pylibsDir)) {
+      pythonPathParts.push(pylibsDir);
+    }
+    if (process.env.PYTHONPATH) {
+      pythonPathParts.push(process.env.PYTHONPATH);
+    }
+
     const proc = spawn(launch.command, launch.args, {
       cwd: launch.cwd,
       windowsHide: true,
@@ -171,6 +180,7 @@ function startBackend(): Promise<number> {
       env: {
         ...process.env,
         PYTHONIOENCODING: 'utf-8',
+        PYTHONPATH: pythonPathParts.join(path.delimiter),
       },
     });
     backendProc = proc;
@@ -558,6 +568,9 @@ function registerIpcHandlers(): void {
         'pdf-fa': [path.join(expDir, 'PDD_Behavioral_Study_Report_fa.pdf'), 'PDD_Behavioral_Study_Report_fa.pdf'],
         'pdf-en': [path.join(expDir, 'PDD_Behavioral_Study_Report_en.pdf'), 'PDD_Behavioral_Study_Report_en.pdf'],
         'html-fa': [path.join(expDir, 'PDD_Behavioral_Study_Report_fa.html'), 'PDD_Behavioral_Study_Report_fa.html'],
+        'html-en': [path.join(expDir, 'PDD_Behavioral_Study_Report_en.html'), 'PDD_Behavioral_Study_Report_en.html'],
+        'md-fa': [path.join(expDir, 'PDD_Behavioral_Study_Report_fa.md'), 'PDD_Behavioral_Study_Report_fa.md'],
+        'md-en': [path.join(expDir, 'PDD_Behavioral_Study_Report_en.md'), 'PDD_Behavioral_Study_Report_en.md'],
       };
 
       let sourcePath = '';

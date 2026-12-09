@@ -1,11 +1,13 @@
 import React, { useEffect, useState } from 'react';
-import { RefreshCw } from 'lucide-react';
+import { BookOpenCheck, RefreshCw, Sparkles } from 'lucide-react';
 import { apiStudyAction } from '../../utils/apiClient';
-import { formatMsAsSeconds } from '../../utils/studyRules';
-import type { ActorRole } from '../../types';
+import { buildBehavioralPlainHighlights } from '../../utils/plainSummaries';
+import { formatMsAsSeconds, resolveInitialSyntheticScope } from '../../utils/studyRules';
+import type { ActorRole, PageId } from '../../types';
 
 interface Props {
   actorRole: ActorRole;
+  onNavigate?: (page: PageId) => void;
 }
 
 const Q1_CATS = [
@@ -16,7 +18,7 @@ const Q1_CATS = [
   'unclear_ambiguous',
 ];
 
-export function BehavioralAnalysisPanel({ actorRole }: Props) {
+export function BehavioralAnalysisPanel({ actorRole, onNavigate }: Props) {
   const [data, setData] = useState<any>(null);
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -31,11 +33,13 @@ export function BehavioralAnalysisPanel({ actorRole }: Props) {
   const [cmGroup, setCmGroup] = useState<'ALL' | 'HC' | 'PDD'>('ALL');
   const [codingDrafts, setCodingDrafts] = useState<Record<number, { category: string; note: string; reason: string }>>({});
 
-  async function refresh() {
+  const [scopeInitialized, setScopeInitialized] = useState(false);
+
+  async function refresh(targetFilters = filters) {
     setLoading(true);
     setErr(null);
     try {
-      const res = await apiStudyAction('behavioral_analysis', filters, actorRole);
+      const res = await apiStudyAction('behavioral_analysis', targetFilters, actorRole);
       setData(res);
     } catch (e: any) {
       setErr(e.message);
@@ -45,9 +49,25 @@ export function BehavioralAnalysisPanel({ actorRole }: Props) {
   }
 
   useEffect(() => {
-    void refresh();
+    void (async () => {
+      try {
+        const sRes = await apiStudyAction<any>('settings_get', {}, actorRole);
+        const useSyn = resolveInitialSyntheticScope(sRes.recruitment);
+        setFilters((prev) => ({ ...prev, include_synthetic: useSyn }));
+      } catch {
+        // Keep current filter on fallback
+      } finally {
+        setScopeInitialized(true);
+      }
+    })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filters]);
+  }, []);
+
+  useEffect(() => {
+    if (!scopeInitialized) return;
+    void refresh(filters);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scopeInitialized, filters.group_type, filters.is_biological, filters.rt_mode, filters.include_synthetic]);
 
   async function handleSaveCoding(responseId: number) {
     const draft = codingDrafts[responseId];
@@ -79,24 +99,26 @@ export function BehavioralAnalysisPanel({ actorRole }: Props) {
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-xl font-bold text-slate-900">۱۳. داشبورد تحلیل داده‌های رفتاری انسانی (HC در برابر PDD)</h1>
-          <p className="text-xs text-slate-500 mt-1">
-            تحلیل خوشه‌ای سطح شرکت‌کننده (Clustered Subject-Level Aggregation)؛ آزمایش‌های تکراری یک فرد هرگز به‌عنوان مشاهدات مستقل فرض نمی‌شوند.
+          <h1 className="text-xl font-bold text-slate-900">
+            تحلیل داده‌های رفتاری (مقایسه <bdi dir="ltr">PDD</bdi> و <bdi dir="ltr">HC</bdi>)
+          </h1>
+          <p className="text-xs text-slate-600 mt-1">
+            تحلیل خوشه‌ای سطح شرکت‌کننده (<bdi dir="ltr">Clustered Subject-Level Aggregation</bdi>) — کاملاً آفلاین و با جمع‌بندی همه‌فهم.
           </p>
         </div>
         <button
           type="button"
           disabled={loading}
           onClick={() => void refresh()}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold bg-blue-700 text-white rounded hover:bg-blue-800 disabled:opacity-60"
+          className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold bg-teal-700 text-white rounded-xl hover:bg-teal-800 disabled:opacity-60 shadow-sm"
         >
-          <RefreshCw className="w-3.5 h-3.5" />
+          <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
           به‌روزرسانی تحلیل
         </button>
       </div>
 
       {/* Filters */}
-      <div className="border border-slate-200 bg-white rounded-md p-4 grid grid-cols-1 md:grid-cols-4 gap-3 text-xs items-end">
+      <div className="glass-card rounded-2xl p-4 grid grid-cols-1 md:grid-cols-4 gap-3 text-xs items-end">
         <div>
           <label className="block text-slate-600 mb-1">فیلتر گروه بالینی</label>
           <select
@@ -149,8 +171,33 @@ export function BehavioralAnalysisPanel({ actorRole }: Props) {
 
       {data && (
         <div className="space-y-6">
+          {/* Plain-Language Layperson Summary */}
+          {(() => {
+            const hl = buildBehavioralPlainHighlights(
+              data.question_comparisons || [],
+              data.rt_comparisons || [],
+              filters.include_synthetic
+            );
+            return (
+              <div className="glass-tint-teal rounded-2xl p-5 space-y-2.5">
+                <h2 className="text-sm font-bold text-teal-950 flex items-center gap-2">
+                  <BookOpenCheck className="w-4 h-4 text-teal-700" />
+                  {hl.headline}
+                </h2>
+                <ul className="space-y-1.5 text-xs text-teal-950 leading-relaxed list-disc pr-5">
+                  {hl.bullets.map((line, i) => (
+                    <li key={i}>{line}</li>
+                  ))}
+                </ul>
+                <p className="text-xs font-medium text-teal-900 pt-1.5 border-t border-teal-200/60">
+                  {hl.significanceNote}
+                </p>
+              </div>
+            );
+          })()}
+
           {data.warnings?.length > 0 && (
-            <div className="border border-amber-300 bg-amber-50 rounded-md p-4 space-y-1 text-xs text-amber-950">
+            <div className="glass-tint-amber rounded-2xl p-4 space-y-1 text-xs text-amber-950">
               {data.warnings.map((w: string, idx: number) => (
                 <p key={idx}>• {w}</p>
               ))}
@@ -159,26 +206,26 @@ export function BehavioralAnalysisPanel({ actorRole }: Props) {
 
           {/* Top Summary Cards */}
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4 tabular-nums">
-            <div className="border border-slate-200 bg-white rounded-md p-4">
-              <span className="text-xs text-slate-500 block">آزمودنی‌های فعال در تحلیل</span>
+            <div className="glass-card rounded-2xl p-4">
+              <span className="text-xs text-slate-600 block">آزمودنی‌های تحلیل‌شده ({filters.include_synthetic ? 'همراه کوهورت خودکار' : 'فقط واقعی'})</span>
               <span className="text-lg font-mono font-semibold text-slate-900 mt-1 block" dir="ltr">
-                HC={data.active_real_subjects.HC} · PDD={data.active_real_subjects.PDD}
+                HC={data.question_comparisons?.[0]?.hc_n_subjects ?? data.active_real_subjects.HC} · PDD={data.question_comparisons?.[0]?.pdd_n_subjects ?? data.active_real_subjects.PDD}
               </span>
             </div>
-            <div className="border border-slate-200 bg-white rounded-md p-4">
-              <span className="text-xs text-slate-500 block">پیشرفت هدف کل مطالعه</span>
+            <div className="glass-card rounded-2xl p-4">
+              <span className="text-xs text-slate-600 block">آزمودنی واقعی / هدف مطالعه</span>
               <span className="text-lg font-mono font-semibold text-slate-900 mt-1 block" dir="ltr">
                 {data.recruitment.enrolled_total} / {data.recruitment.target_total} ({data.recruitment.target_hc} vs {data.recruitment.target_pdd})
               </span>
             </div>
-            <div className="border border-slate-200 bg-white rounded-md p-4">
-              <span className="text-xs text-slate-500 block">کل پاسخ‌های اصلی تحلیل‌شده</span>
+            <div className="glass-card rounded-2xl p-4">
+              <span className="text-xs text-slate-600 block">کل پاسخ‌های اصلی تحلیل‌شده</span>
               <span className="text-lg font-mono font-semibold text-slate-900 mt-1 block" dir="ltr">
                 {data.total_responses_analyzed}
               </span>
             </div>
-            <div className="border border-slate-200 bg-white rounded-md p-4">
-              <span className="text-xs text-slate-500 block">پرت‌های حذف‌شده حساسیت RT</span>
+            <div className="glass-card rounded-2xl p-4">
+              <span className="text-xs text-slate-600 block">پرت‌های حذف‌شده حساسیت <bdi dir="ltr">RT</bdi></span>
               <span className="text-lg font-mono font-semibold text-slate-900 mt-1 block" dir="ltr">
                 {data.rt_rules.trimmed_out_count} ({data.rt_rules.rt_min_ms}–{data.rt_rules.rt_max_ms} ms)
               </span>
@@ -186,9 +233,11 @@ export function BehavioralAnalysisPanel({ actorRole }: Props) {
           </div>
 
           {/* Cluster Accuracy & RT Tables */}
-          <div className="border border-slate-200 bg-white rounded-md overflow-hidden">
-            <div className="px-4 py-3 border-b border-slate-200">
-              <h2 className="text-sm font-semibold text-slate-900">مقایسه دقت پاسخ‌ها در سطح شرکت‌کننده (Clustered Subject-Level)</h2>
+          <div className="glass-card rounded-2xl overflow-hidden">
+            <div className="px-4 py-3 border-b border-slate-200/70">
+              <h2 className="text-sm font-semibold text-slate-900">
+                مقایسه دقت پاسخ‌ها در سطح شرکت‌کننده (<bdi dir="ltr">Clustered Subject-Level</bdi>)
+              </h2>
             </div>
             <div className="overflow-x-auto">
               <table className="min-w-full text-xs tabular-nums">
@@ -228,24 +277,24 @@ export function BehavioralAnalysisPanel({ actorRole }: Props) {
             </div>
           </div>
 
-          <div className="border border-slate-200 bg-white rounded-md overflow-hidden">
-            <div className="px-4 py-3 border-b border-slate-200">
-              <h2 className="text-sm font-semibold text-slate-900">مقایسه زمان واکنش (RT از نمایش پرسش تا ثبت پاسخ)</h2>
+          <div className="glass-card rounded-2xl overflow-hidden">
+            <div className="px-4 py-3 border-b border-slate-200/70">
+              <h2 className="text-sm font-semibold text-slate-900">مقایسه زمان واکنش (<bdi dir="ltr">RT</bdi> از نمایش پرسش تا ثبت پاسخ)</h2>
             </div>
             <div className="overflow-x-auto">
               <table className="min-w-full text-xs tabular-nums">
-                <thead className="bg-slate-50 border-b border-slate-200">
+                <thead className="bg-slate-100/70 border-b border-slate-200/70">
                   <tr>
                     <th className="text-right px-3 py-2">پرسش</th>
-                    <th className="text-right px-3 py-2">میانه RT سالم (HC)</th>
-                    <th className="text-right px-3 py-2">میانه RT بیمار (PDD)</th>
-                    <th className="text-right px-3 py-2">آزمون و p-value</th>
+                    <th className="text-right px-3 py-2">میانه <bdi dir="ltr">RT</bdi> سالم (<bdi dir="ltr">HC</bdi>)</th>
+                    <th className="text-right px-3 py-2">میانه <bdi dir="ltr">RT</bdi> بیمار (<bdi dir="ltr">PDD</bdi>)</th>
+                    <th className="text-right px-3 py-2">آزمون و <bdi dir="ltr">p-value</bdi></th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100">
+                <tbody className="divide-y divide-slate-200/50">
                   {data.rt_comparisons.map((r: any) => (
                     <tr key={r.question_id}>
-                      <td className="px-3 py-2 font-medium">{r.question_id.toUpperCase()} · {r.question_title}</td>
+                      <td className="px-3 py-2 font-medium"><bdi dir="ltr">{r.question_id.toUpperCase()}</bdi> · {r.question_title}</td>
                       <td className="px-3 py-2 font-mono" dir="ltr">{r.hc_median !== null ? `${r.hc_median} ms (${formatMsAsSeconds(r.hc_median)})` : '—'}</td>
                       <td className="px-3 py-2 font-mono" dir="ltr">{r.pdd_median !== null ? `${r.pdd_median} ms (${formatMsAsSeconds(r.pdd_median)})` : '—'}</td>
                       <td className="px-3 py-2 font-mono" dir="ltr">{r.p_value !== null ? `${r.test_used} (p=${r.p_value})` : '—'}</td>
@@ -257,9 +306,9 @@ export function BehavioralAnalysisPanel({ actorRole }: Props) {
           </div>
 
           {/* Confusion Matrices */}
-          <div className="border border-slate-200 bg-white rounded-md p-5 space-y-4">
+          <div className="glass-card rounded-2xl p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-sm font-semibold text-slate-900">ماتریس‌های درهم‌ریختگی (Confusion Matrices)</h2>
+              <h2 className="text-sm font-semibold text-slate-900">ماتریس‌های درهم‌ریختگی (<bdi dir="ltr">Confusion Matrices</bdi>)</h2>
               <div className="flex gap-1.5 text-xs">
                 {(['ALL', 'HC', 'PDD'] as const).map((g) => (
                   <button
@@ -319,26 +368,26 @@ export function BehavioralAnalysisPanel({ actorRole }: Props) {
 
           {/* Per-Participant & Per-Stimulus Summaries */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            <div className="border border-slate-200 bg-white rounded-md overflow-hidden">
-              <div className="px-4 py-3 border-b border-slate-200 text-sm font-semibold text-slate-900">
+            <div className="glass-card rounded-2xl overflow-hidden">
+              <div className="px-4 py-3 border-b border-slate-200/70 text-sm font-semibold text-slate-900">
                 جدول عملکرد فردی شرکت‌کنندگان
               </div>
               <div className="overflow-x-auto">
                 <table className="min-w-full text-xs tabular-nums">
-                  <thead className="bg-slate-50 border-b border-slate-200">
+                  <thead className="bg-slate-100/70 border-b border-slate-200/70">
                     <tr>
                       <th className="text-right px-2.5 py-2">شناسه</th>
                       <th className="text-right px-2.5 py-2">گروه</th>
-                      <th className="text-right px-2.5 py-2">Q2</th>
-                      <th className="text-right px-2.5 py-2">Q5</th>
-                      <th className="text-right px-2.5 py-2">میانه RT</th>
+                      <th className="text-right px-2.5 py-2"><bdi dir="ltr">Q2</bdi></th>
+                      <th className="text-right px-2.5 py-2"><bdi dir="ltr">Q5</bdi></th>
+                      <th className="text-right px-2.5 py-2">میانه <bdi dir="ltr">RT</bdi></th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100">
+                  <tbody className="divide-y divide-slate-200/50">
                     {data.per_participant.map((p: any) => (
                       <tr key={p.participant_id}>
                         <td className="px-2.5 py-1.5 font-mono" dir="ltr">{p.participant_id}</td>
-                        <td className="px-2.5 py-1.5">{p.group_type}</td>
+                        <td className="px-2.5 py-1.5 font-mono" dir="ltr">{p.group_type}</td>
                         <td className="px-2.5 py-1.5 font-mono" dir="ltr">{p.q2_acc !== null ? `${(p.q2_acc * 100).toFixed(0)}%` : '—'}</td>
                         <td className="px-2.5 py-1.5 font-mono" dir="ltr">{p.q5_acc !== null ? `${(p.q5_acc * 100).toFixed(0)}%` : '—'}</td>
                         <td className="px-2.5 py-1.5 font-mono" dir="ltr">{p.median_rt_ms ?? '—'} ms</td>
@@ -349,21 +398,21 @@ export function BehavioralAnalysisPanel({ actorRole }: Props) {
               </div>
             </div>
 
-            <div className="border border-slate-200 bg-white rounded-md overflow-hidden">
-              <div className="px-4 py-3 border-b border-slate-200 text-sm font-semibold text-slate-900">
+            <div className="glass-card rounded-2xl overflow-hidden">
+              <div className="px-4 py-3 border-b border-slate-200/70 text-sm font-semibold text-slate-900">
                 جدول عملکرد به تفکیک هر محرک
               </div>
               <div className="overflow-x-auto">
                 <table className="min-w-full text-xs tabular-nums">
-                  <thead className="bg-slate-50 border-b border-slate-200">
+                  <thead className="bg-slate-100/70 border-b border-slate-200/70">
                     <tr>
                       <th className="text-right px-2.5 py-2">محرک</th>
-                      <th className="text-right px-2.5 py-2">Q2 سالم</th>
-                      <th className="text-right px-2.5 py-2">Q2 بیمار</th>
-                      <th className="text-right px-2.5 py-2">میانه RT</th>
+                      <th className="text-right px-2.5 py-2"><bdi dir="ltr">Q2</bdi> سالم</th>
+                      <th className="text-right px-2.5 py-2"><bdi dir="ltr">Q2</bdi> بیمار</th>
+                      <th className="text-right px-2.5 py-2">میانه <bdi dir="ltr">RT</bdi></th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100">
+                  <tbody className="divide-y divide-slate-200/50">
                     {data.per_stimulus.map((s: any) => (
                       <tr key={s.stimulus_id}>
                         <td className="px-2.5 py-1.5 font-mono" dir="ltr">{s.stimulus_id}</td>
@@ -379,13 +428,27 @@ export function BehavioralAnalysisPanel({ actorRole }: Props) {
           </div>
 
           {/* Q1 Open-Ended Qualitative Coding */}
-          <div className="border border-slate-200 bg-white rounded-md p-5 space-y-3">
-            <h2 className="text-sm font-semibold text-slate-900">کدگذاری کیفی پاسخ‌های تشریحی سوال اول (Q1 — حفظ متن خام)</h2>
+          <div className="glass-card rounded-2xl p-5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h2 className="text-sm font-semibold text-slate-900">
+                کدگذاری کیفی پاسخ‌های تشریحی سوال اول (<bdi dir="ltr">Q1</bdi> — حفظ متن خام)
+              </h2>
+              {onNavigate && (
+                <button
+                  type="button"
+                  onClick={() => onNavigate('study_ai_q1')}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold glass-tint-amber text-amber-950 rounded-xl hover:brightness-[0.98]"
+                >
+                  <Sparkles className="w-3.5 h-3.5 text-amber-700" />
+                  تولید <bdi dir="ltr">Q1</bdi> در بخش مجزا (آنلاین <bdi dir="ltr">VPN</bdi> / آفلاین)
+                </button>
+              )}
+            </div>
             <div className="overflow-x-auto">
               <table className="min-w-full text-xs">
                 <thead className="bg-slate-50 border-b border-slate-200">
                   <tr>
-                    <th className="text-right px-3 py-2">شرکت‌کننده / محرک</th>
+                    <th className="text-right px-3 py-2">شرکت‌کننده / پروفایل بالینی</th>
                     <th className="text-right px-3 py-2">متن خام شرکت‌کننده (تغییرناپذیر)</th>
                     <th className="text-right px-3 py-2">برچسب کدگذاری کیفی</th>
                     <th className="text-right px-3 py-2">اقدام ممیزی</th>
@@ -400,10 +463,27 @@ export function BehavioralAnalysisPanel({ actorRole }: Props) {
                     };
                     return (
                       <tr key={row.response_id}>
-                        <td className="px-3 py-2 font-mono text-[11px]" dir="ltr">
-                          {row.participant_id} ({row.group_type}) · {row.stimulus_id}
+                        <td className="px-3 py-2 text-[11px]">
+                          <div className="font-mono font-semibold text-slate-800" dir="ltr">
+                            {row.participant_id} ({row.group_type}) · {row.stimulus_id}
+                          </div>
+                          <div className="text-slate-500 mt-0.5">
+                            {row.age ? `${row.age}س · ` : ''}
+                            {row.cognitive_score !== null && row.cognitive_score !== undefined
+                              ? `${row.cognitive_test_name}=${row.cognitive_score}`
+                              : ''}
+                            {row.disease_stage ? ` · ${row.disease_stage}` : ''}
+                            {row.ans_q2 ? ` · ادراک Q2: ${row.ans_q2}` : ''}
+                          </div>
                         </td>
-                        <td className="px-3 py-2 text-slate-900">{row.free_text_raw || '— (بی‌پاسخ)'}</td>
+                        <td className="px-3 py-2 text-slate-900">
+                          <div>{row.free_text_raw || '— (بی‌پاسخ)'}</div>
+                          {row.timing_method === 'gemini_ai_q1' && (
+                            <span className="inline-block mt-1 px-1.5 py-0.5 text-[10px] rounded bg-indigo-50 text-indigo-800 border border-indigo-200 font-medium">
+                              تولیدشده با Gemini AI
+                            </span>
+                          )}
+                        </td>
                         <td className="px-3 py-2">
                           <select
                             value={draft.category}

@@ -42,7 +42,7 @@ export const AnswersReportView: React.FC<AnswersReportViewProps> = ({ report }) 
 
   return (
     <div className="space-y-6" dir={isFa ? 'rtl' : 'ltr'} lang={isFa ? 'fa' : 'en'}>
-      <div className="border border-slate-200 bg-white rounded-md p-5 flex flex-wrap items-center justify-between gap-4">
+      <div className="glass-card rounded-2xl p-5 flex flex-wrap items-center justify-between gap-4">
         <div>
           <h2 className="text-lg font-semibold text-slate-900">
             {isFa ? 'گزارش تحلیلی پاسخ‌ها (سوال‌های ۱ تا ۹)' : 'Answer Report (Q1–Q9)'}
@@ -59,11 +59,11 @@ export const AnswersReportView: React.FC<AnswersReportViewProps> = ({ report }) 
         </div>
 
         <div className="flex flex-wrap items-center gap-3" dir="ltr">
-          <div className="inline-flex rounded border border-slate-300 bg-slate-50 p-0.5 text-xs font-medium">
+          <div className="inline-flex rounded-xl glass-subtle p-0.5 text-xs font-medium">
             <button
               type="button"
               onClick={() => setLang('en')}
-              className={`px-3 py-1 rounded transition-colors whitespace-nowrap shrink-0 ${
+              className={`px-3 py-1 rounded-lg transition-colors whitespace-nowrap shrink-0 ${
                 lang === 'en' ? 'bg-slate-900 text-white' : 'text-slate-700 hover:text-slate-900'
               }`}
             >
@@ -72,7 +72,7 @@ export const AnswersReportView: React.FC<AnswersReportViewProps> = ({ report }) 
             <button
               type="button"
               onClick={() => setLang('fa')}
-              className={`px-3 py-1 rounded transition-colors whitespace-nowrap shrink-0 ${
+              className={`px-3 py-1 rounded-lg transition-colors whitespace-nowrap shrink-0 ${
                 lang === 'fa' ? 'bg-slate-900 text-white' : 'text-slate-700 hover:text-slate-900'
               }`}
             >
@@ -84,7 +84,7 @@ export const AnswersReportView: React.FC<AnswersReportViewProps> = ({ report }) 
             type="button"
             onClick={() => void handleDownloadPdf()}
             dir={isFa ? 'rtl' : 'ltr'}
-            className="px-4 py-2 text-xs font-medium bg-blue-700 text-white rounded hover:bg-blue-800 whitespace-nowrap shrink-0"
+            className="px-4 py-2 text-xs font-semibold bg-teal-700 text-white rounded-xl hover:bg-teal-800 whitespace-nowrap shrink-0 shadow-sm"
           >
             {isFa ? 'دانلود گزارش PDF فارسی' : 'Download PDF Report'}
           </button>
@@ -92,14 +92,14 @@ export const AnswersReportView: React.FC<AnswersReportViewProps> = ({ report }) 
       </div>
 
       {downloadNote && (
-        <div className="border border-emerald-300 bg-emerald-50 text-emerald-900 rounded-md px-4 py-2.5 text-xs font-mono">
+        <div className="glass-card border-emerald-300 bg-emerald-50/80 text-emerald-900 rounded-xl px-4 py-2.5 text-xs font-mono">
           {downloadNote}
         </div>
       )}
 
       {isFa && (
-        <div className="border border-amber-300 bg-amber-50 text-amber-900 rounded-md px-4 py-3 text-xs leading-relaxed">
-          <strong>تذکر اصالت علمی:</strong> تا زمانی که داده‌های رفتاری واقعی بیماران به‌صورت جداگانه وارد و برازش نشوند، تمامی نتایج مشاهده‌گر PDD <strong>شبیه‌سازی فرضی — داده بالینی بیمار نیست</strong> هستند.
+        <div className="glass-tint-amber text-amber-950 rounded-2xl px-4 py-3 text-xs leading-relaxed">
+          <strong>تذکر اصالت علمی:</strong> تا زمانی که داده‌های رفتاری واقعی بیماران به‌صورت جداگانه وارد و برازش نشوند، تمامی نتایج مشاهده‌گر <bdi dir="ltr">PDD</bdi> <strong>شبیه‌سازی فرضی — داده بالینی بیمار نیست</strong> هستند.
         </div>
       )}
 
@@ -108,8 +108,8 @@ export const AnswersReportView: React.FC<AnswersReportViewProps> = ({ report }) 
         const rows = ans.numbers_table || [];
         const cols = rows.length > 0 ? Object.keys(rows[0]) : [];
         return (
-          <section key={`${lang}-${ans.id}`} className="border border-slate-200 bg-white rounded-md p-6 space-y-4">
-            <div className="border-b border-slate-100 pb-3">
+          <section key={`${lang}-${ans.id}`} className="glass-card rounded-2xl p-6 space-y-4">
+            <div className="border-b border-slate-200/70 pb-3">
               <div className="text-xs text-slate-500 mb-1">
                 {ans.id} <span aria-hidden="true">·</span> {catLabel}
               </div>

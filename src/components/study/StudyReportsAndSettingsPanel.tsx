@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Database, Download, RotateCcw, Save } from 'lucide-react';
 import { apiStudyAction, getStudyFigureUrl, triggerStudyExportDownload } from '../../utils/apiClient';
+import { resolveInitialSyntheticScope } from '../../utils/studyRules';
 import type { ActorRole, StudySettings } from '../../types';
 
 interface Props {
@@ -13,6 +14,7 @@ export function StudyReportsAndSettingsPanel({ actorRole }: Props) {
   const [logs, setLogs] = useState<{ event_logs: any[]; response_audit_log: any[] }>({ event_logs: [], response_audit_log: [] });
   const [exportBundle, setExportBundle] = useState<any>(null);
   const [includeSyntheticInExport, setIncludeSyntheticInExport] = useState(false);
+  const [scopeInitialized, setScopeInitialized] = useState(false);
   const [loading, setLoading] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -21,13 +23,17 @@ export function StudyReportsAndSettingsPanel({ actorRole }: Props) {
     setErr(null);
     try {
       const [sRes, bRes, lRes] = await Promise.all([
-        apiStudyAction('settings_get', {}, actorRole),
-        apiStudyAction('backup_list', {}, actorRole),
-        apiStudyAction('audit_logs', { limit: 40 }, actorRole),
+        apiStudyAction<any>('settings_get', {}, actorRole),
+        apiStudyAction<any>('backup_list', {}, actorRole),
+        apiStudyAction<any>('audit_logs', { limit: 40 }, actorRole),
       ]);
       setSettings(sRes.settings);
       setBackups(bRes.backups || []);
       setLogs(lRes);
+      if (!scopeInitialized && resolveInitialSyntheticScope(sRes.recruitment)) {
+        setIncludeSyntheticInExport(true);
+      }
+      setScopeInitialized(true);
     } catch (e: any) {
       setErr(e.message);
     }
@@ -98,50 +104,88 @@ export function StudyReportsAndSettingsPanel({ actorRole }: Props) {
     }
   }
 
+  async function handleDownloadStudyExport(
+    kind:
+      | 'xlsx'
+      | 'raw-csv'
+      | 'cleaned-csv'
+      | 'stats-csv'
+      | 'pdf-fa'
+      | 'pdf-en'
+      | 'html-fa'
+      | 'html-en'
+      | 'md-fa'
+      | 'md-en'
+      | 'figure'
+      | 'backup',
+    filename?: string
+  ) {
+    setErr(null);
+    try {
+      const res = await triggerStudyExportDownload(kind, filename);
+      if (res.saved && res.filePath) {
+        setMsg(`فایل خروجی با موفقیت ذخیره شد: ${res.filePath}`);
+      }
+    } catch (e: any) {
+      setErr(e?.message || 'خطا در دانلود فایل خروجی');
+    }
+  }
+
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-xl font-bold text-slate-900">۱۵. خروجی گزارش‌های رفتاری، تنظیمات پروتکل و پشتیبان‌گیری</h1>
-        <p className="text-xs text-slate-500 mt-1">
-          تولید خروجی اکسل چندبرگی (به همراه Data Dictionary)، CSV خام/پالایش‌شده بدون اطلاعات هویتی، PDF فارسی و انگلیسی و مدیریت پشتیبان غیرمخرب SQLite.
+        <h1 className="text-xl font-bold text-slate-900">خروجی گزارش‌های رفتاری همه‌فهم، تنظیمات پروتکل و پشتیبان‌گیری</h1>
+        <p className="text-xs text-slate-600 mt-1 leading-relaxed">
+          تولید گزارش <bdi dir="ltr">PDF</bdi> فارسی (فونت <bdi dir="ltr">B Nazanin 12pt</bdi>)، <bdi dir="ltr">PDF</bdi> انگلیسی (<bdi dir="ltr">Times New Roman 12pt</bdi>)، اکسل چندبرگی، <bdi dir="ltr">HTML</bdi>، <bdi dir="ltr">Markdown</bdi> و <bdi dir="ltr">CSV</bdi>.
         </p>
       </div>
 
-      {err && <div className="border border-rose-300 bg-rose-50 text-rose-900 px-4 py-2.5 rounded text-xs">{err}</div>}
-      {msg && <div className="border border-emerald-300 bg-emerald-50 text-emerald-900 px-4 py-2.5 rounded text-xs">{msg}</div>}
+      {err && <div className="glass-card border-rose-300 bg-rose-50/80 text-rose-900 px-4 py-2.5 rounded-xl text-xs text-right">{err}</div>}
+      {msg && <div className="glass-card border-emerald-300 bg-emerald-50/80 text-emerald-900 px-4 py-2.5 rounded-xl text-xs text-right">{msg}</div>}
 
       {/* Study Exports Generator */}
-      <div className="border border-slate-200 bg-white rounded-md p-5 space-y-4">
+      <div className="glass-card rounded-2xl p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 className="text-sm font-semibold text-slate-900">خروجی‌های استاندارد مطالعه (با برچسب نسخه مطالعه و پروتکل)</h2>
+          <h2 className="text-sm font-semibold text-slate-900">تولید بسته جامع گزارش‌های مطالعه (مناسب خوانندگان غیرمتخصص و پژوهشگران)</h2>
           <div className="flex flex-wrap items-center gap-4 text-xs">
             <label className="inline-flex items-center gap-2 text-amber-900 cursor-pointer">
               <input
                 type="checkbox"
                 checked={includeSyntheticInExport}
                 onChange={(e) => setIncludeSyntheticInExport(e.target.checked)}
-                className="accent-amber-600"
+                className="accent-teal-700"
               />
-              شامل رکوردهای TEST/SYNTHETIC
+              شامل رکوردهای کوهورت خودکار (<bdi dir="ltr">TEST/SYNTHETIC</bdi>)
             </label>
             <button
               type="button"
-              disabled={loading}
+              disabled={loading || !scopeInitialized}
               onClick={() => void handleExportStudyBundle()}
-              className="px-4 py-2 bg-blue-700 text-white rounded font-semibold hover:bg-blue-800 disabled:opacity-60"
+              className="px-4 py-2 bg-teal-700 text-white rounded-xl font-semibold hover:bg-teal-800 disabled:opacity-60 shadow-sm"
             >
-              تولید بسته کامل خروجی (Excel / CSV / PDF / PNG)
+              تولید بسته کامل خروجی
             </button>
           </div>
         </div>
 
         {exportBundle && (
-          <div className="space-y-4 pt-2 border-t border-slate-200">
+          <div className="space-y-4 pt-3 border-t border-slate-200/70">
+            {exportBundle.plain_summary?.fa_takeaways && (
+              <div className="glass-tint-teal rounded-xl p-4 space-y-1.5 text-xs text-teal-950">
+                <p className="font-bold">پیش‌نمایش خلاصه همه‌فهم درج‌شده درون گزارش‌ها:</p>
+                <ul className="list-disc pr-5 space-y-1">
+                  {exportBundle.plain_summary.fa_takeaways.map((line: string, idx: number) => (
+                    <li key={idx}>{line}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
             <div className="flex flex-wrap gap-2 text-xs">
               <button
                 type="button"
-                onClick={() => void triggerStudyExportDownload('xlsx', 'PDD_Human_Behavioral_Study_Export.xlsx')}
-                className="inline-flex items-center gap-1.5 px-3 py-2 bg-emerald-700 text-white rounded font-semibold hover:bg-emerald-800"
+                onClick={() => void handleDownloadStudyExport('xlsx', 'PDD_Human_Behavioral_Study_Export.xlsx')}
+                className="inline-flex items-center gap-1.5 px-3 py-2 bg-emerald-700 text-white rounded-lg font-semibold hover:bg-emerald-800"
               >
                 <Download className="w-3.5 h-3.5" />
                 دانلود اکسل چندبرگی (XLSX)
@@ -149,33 +193,73 @@ export function StudyReportsAndSettingsPanel({ actorRole }: Props) {
               {exportBundle.files?.pdf_fa && (
                 <button
                   type="button"
-                  onClick={() => void triggerStudyExportDownload('pdf-fa', 'PDD_Behavioral_Study_Report_fa.pdf')}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 bg-blue-700 text-white rounded font-semibold hover:bg-blue-800"
+                  onClick={() => void handleDownloadStudyExport('pdf-fa', 'PDD_Behavioral_Study_Report_fa.pdf')}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 bg-teal-700 text-white rounded-lg font-semibold hover:bg-teal-800"
                 >
                   <Download className="w-3.5 h-3.5" />
-                  گزارش PDF فارسی
+                  گزارش PDF فارسی (B Nazanin 12pt)
                 </button>
               )}
               <button
                 type="button"
-                onClick={() => void triggerStudyExportDownload('pdf-en', 'PDD_Behavioral_Study_Report_en.pdf')}
-                className="inline-flex items-center gap-1.5 px-3 py-2 bg-slate-900 text-white rounded font-semibold hover:bg-slate-800"
+                onClick={() => void handleDownloadStudyExport('pdf-en', 'PDD_Behavioral_Study_Report_en.pdf')}
+                className="inline-flex items-center gap-1.5 px-3 py-2 bg-slate-900 text-white rounded-lg font-semibold hover:bg-slate-800"
               >
                 <Download className="w-3.5 h-3.5" />
-                گزارش PDF انگلیسی
+                گزارش PDF انگلیسی (Times New Roman 12pt)
               </button>
               <button
                 type="button"
-                onClick={() => void triggerStudyExportDownload('raw-csv', 'study_raw_responses.csv')}
-                className="inline-flex items-center gap-1.5 px-3 py-2 border border-slate-300 bg-white rounded hover:bg-slate-50"
+                onClick={() => void handleDownloadStudyExport('html-fa', 'PDD_Behavioral_Study_Report_fa.html')}
+                className="inline-flex items-center gap-1.5 px-3 py-2 border border-slate-300 bg-white rounded-lg hover:bg-slate-50"
+              >
+                <Download className="w-3.5 h-3.5" />
+                HTML فارسی
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleDownloadStudyExport('html-en', 'PDD_Behavioral_Study_Report_en.html')}
+                className="inline-flex items-center gap-1.5 px-3 py-2 border border-slate-300 bg-white rounded-lg hover:bg-slate-50"
+              >
+                <Download className="w-3.5 h-3.5" />
+                HTML انگلیسی
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleDownloadStudyExport('md-fa', 'PDD_Behavioral_Study_Report_fa.md')}
+                className="inline-flex items-center gap-1.5 px-3 py-2 border border-slate-300 bg-white rounded-lg hover:bg-slate-50"
+              >
+                <Download className="w-3.5 h-3.5" />
+                Markdown فارسی
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleDownloadStudyExport('md-en', 'PDD_Behavioral_Study_Report_en.md')}
+                className="inline-flex items-center gap-1.5 px-3 py-2 border border-slate-300 bg-white rounded-lg hover:bg-slate-50"
+              >
+                <Download className="w-3.5 h-3.5" />
+                Markdown انگلیسی
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleDownloadStudyExport('stats-csv', 'study_question_statistics.csv')}
+                className="inline-flex items-center gap-1.5 px-3 py-2 border border-slate-300 bg-white rounded-lg hover:bg-slate-50"
+              >
+                <Download className="w-3.5 h-3.5" />
+                CSV آمار مقایسه گروه‌ها
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleDownloadStudyExport('raw-csv', 'study_raw_responses.csv')}
+                className="inline-flex items-center gap-1.5 px-3 py-2 border border-slate-300 bg-white rounded-lg hover:bg-slate-50"
               >
                 <Download className="w-3.5 h-3.5" />
                 CSV داده‌های خام (ناشناس)
               </button>
               <button
                 type="button"
-                onClick={() => void triggerStudyExportDownload('cleaned-csv', 'study_cleaned_participant_summary.csv')}
-                className="inline-flex items-center gap-1.5 px-3 py-2 border border-slate-300 bg-white rounded hover:bg-slate-50"
+                onClick={() => void handleDownloadStudyExport('cleaned-csv', 'study_cleaned_participant_summary.csv')}
+                className="inline-flex items-center gap-1.5 px-3 py-2 border border-slate-300 bg-white rounded-lg hover:bg-slate-50"
               >
                 <Download className="w-3.5 h-3.5" />
                 CSV خلاصه سطح شرکت‌کننده
@@ -185,7 +269,7 @@ export function StudyReportsAndSettingsPanel({ actorRole }: Props) {
             {exportBundle.files?.figures && (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 {Object.keys(exportBundle.files.figures).map((fname) => (
-                  <div key={fname} className="border border-slate-200 rounded p-2">
+                  <div key={fname} className="border border-slate-200 rounded-lg p-2">
                     <img
                       src={getStudyFigureUrl(fname, exportBundle.exported_at_utc)}
                       alt={fname}
@@ -201,29 +285,31 @@ export function StudyReportsAndSettingsPanel({ actorRole }: Props) {
 
       {/* Editable Study Protocol Settings */}
       {settings && (
-        <form onSubmit={handleSaveSettings} className="border border-slate-200 bg-white rounded-md p-5 space-y-4">
-          <h2 className="text-sm font-semibold text-slate-900">پیکربندی علمی پروتکل آزمایش و سوالات (۵ فرد سالم در برابر ۲۰ بیمار PDD)</h2>
+        <form onSubmit={handleSaveSettings} className="glass-card rounded-2xl p-5 space-y-4">
+          <h2 className="text-sm font-semibold text-slate-900">
+            پیکربندی علمی پروتکل آزمایش و سوالات ({settings.target_hc} سالمند سالم در برابر {settings.target_pdd} بیمار <bdi dir="ltr">PDD</bdi>)
+          </h2>
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
             <div>
-              <label className="block text-slate-600 mb-1">حجم نمونه هدف سالم (HC)</label>
+              <label className="block text-slate-600 mb-1">حجم نمونه هدف سالم (<bdi dir="ltr">HC</bdi>)</label>
               <input
                 type="number"
-                min={1}
+                min={0}
                 dir="ltr"
                 value={settings.target_hc}
-                onChange={(e) => setSettings({ ...settings, target_hc: Number(e.target.value) })}
-                className="w-full px-2.5 py-1.5 border border-slate-300 rounded font-mono"
+                onChange={(e) => setSettings({ ...settings, target_hc: Math.max(0, Number(e.target.value)) })}
+                className="w-full px-2.5 py-1.5 border border-slate-300/80 bg-white/80 rounded-lg font-mono"
               />
             </div>
             <div>
-              <label className="block text-slate-600 mb-1">حجم نمونه هدف PDD</label>
+              <label className="block text-slate-600 mb-1">حجم نمونه هدف <bdi dir="ltr">PDD</bdi></label>
               <input
                 type="number"
-                min={1}
+                min={0}
                 dir="ltr"
                 value={settings.target_pdd}
-                onChange={(e) => setSettings({ ...settings, target_pdd: Number(e.target.value) })}
-                className="w-full px-2.5 py-1.5 border border-slate-300 rounded font-mono"
+                onChange={(e) => setSettings({ ...settings, target_pdd: Math.max(0, Number(e.target.value)) })}
+                className="w-full px-2.5 py-1.5 border border-slate-300/80 bg-white/80 rounded-lg font-mono"
               />
             </div>
             <div>
@@ -313,36 +399,36 @@ export function StudyReportsAndSettingsPanel({ actorRole }: Props) {
 
       {/* Database Backup/Restore & Audit Logs */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <div className="border border-slate-200 bg-white rounded-md p-5 space-y-3 text-xs">
+        <div className="glass-card rounded-2xl p-5 space-y-3 text-xs">
           <div className="flex items-center justify-between">
             <h2 className="text-sm font-semibold text-slate-900 flex items-center gap-1.5">
-              <Database className="w-4 h-4" />
-              پشتیبان‌گیری و بازیابی پایگاه داده SQLite
+              <Database className="w-4 h-4 text-teal-700" />
+              پشتیبان‌گیری و بازیابی پایگاه داده <bdi dir="ltr">SQLite</bdi>
             </h2>
             <button
               type="button"
               onClick={() => void handleCreateBackup()}
-              className="px-3 py-1.5 bg-blue-700 text-white rounded font-semibold hover:bg-blue-800"
+              className="px-3 py-1.5 bg-slate-900 text-white rounded-lg font-semibold hover:bg-slate-800"
             >
               ایجاد نسخه پشتیبان جدید
             </button>
           </div>
           <div className="space-y-2 max-h-56 overflow-y-auto">
             {backups.map((b) => (
-              <div key={b.filename} className="flex items-center justify-between border border-slate-200 p-2 rounded">
+              <div key={b.filename} className="flex items-center justify-between glass-subtle p-2 rounded-lg">
                 <span className="font-mono text-[11px]" dir="ltr">{b.filename}</span>
                 <div className="flex gap-2">
                   <button
                     type="button"
-                    onClick={() => void triggerStudyExportDownload('backup', b.filename)}
-                    className="text-blue-700 hover:underline"
+                    onClick={() => void handleDownloadStudyExport('backup', b.filename)}
+                    className="text-teal-700 hover:underline font-medium"
                   >
                     دانلود
                   </button>
                   <button
                     type="button"
                     onClick={() => void handleRestoreBackup(b.filename)}
-                    className="inline-flex items-center gap-1 text-amber-800 hover:underline"
+                    className="inline-flex items-center gap-1 text-amber-800 hover:underline font-medium"
                   >
                     <RotateCcw className="w-3 h-3" />
                     بازیابی
@@ -354,11 +440,11 @@ export function StudyReportsAndSettingsPanel({ actorRole }: Props) {
           </div>
         </div>
 
-        <div className="border border-slate-200 bg-white rounded-md p-5 space-y-3 text-xs">
-          <h2 className="text-sm font-semibold text-slate-900">تاریخچه رخدادها و ممیزی پاسخ‌ها (Audit Log)</h2>
+        <div className="glass-card rounded-2xl p-5 space-y-3 text-xs">
+          <h2 className="text-sm font-semibold text-slate-900">تاریخچه رخدادها و ممیزی پاسخ‌ها (<bdi dir="ltr">Audit Log</bdi>)</h2>
           <div className="space-y-1.5 max-h-56 overflow-y-auto font-mono text-[11px]" dir="ltr">
             {logs.event_logs.map((ev: any) => (
-              <div key={ev.log_id} className="border-b border-slate-100 pb-1 text-slate-700">
+              <div key={ev.log_id} className="border-b border-slate-200/60 pb-1 text-slate-700">
                 [{ev.created_at}] ({ev.actor_role}) {ev.event_type}: {ev.summary}
               </div>
             ))}

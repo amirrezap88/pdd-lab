@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from pathlib import Path
 from typing import Any
 
@@ -42,9 +43,44 @@ from study_core.stimuli_generator import (
     update_stimulus_metadata_and_answers,
 )
 from study_core.reports_export import export_study_bundle
+from study_core.virtual_cohort import (
+    apply_ai_q1_responses,
+    auto_complete_participant_session,
+    collect_q1_trial_contexts,
+    generate_and_run_virtual_cohort,
+    offline_generate_q1_responses,
+)
+
+
+def _sanitize_json_numbers(val: Any) -> Any:
+    if isinstance(val, float):
+        return val if math.isfinite(val) else None
+    if isinstance(val, dict):
+        return {k: _sanitize_json_numbers(v) for k, v in val.items()}
+    if isinstance(val, list):
+        return [_sanitize_json_numbers(v) for v in val]
+    if isinstance(val, tuple):
+        return [_sanitize_json_numbers(v) for v in val]
+    return val
 
 
 def dispatch_study_action(
+    action: str,
+    payload: dict[str, Any] | None = None,
+    actor_role: str = "researcher",
+    base_data_dir: str | Path | None = None,
+) -> dict[str, Any]:
+    return _sanitize_json_numbers(
+        _dispatch_study_action_impl(
+            action=action,
+            payload=payload,
+            actor_role=actor_role,
+            base_data_dir=base_data_dir,
+        )
+    )
+
+
+def _dispatch_study_action_impl(
     action: str,
     payload: dict[str, Any] | None = None,
     actor_role: str = "researcher",
@@ -153,6 +189,84 @@ def dispatch_study_action(
                 "participant": update_participant(conn, str(req["participant_id"]), req, actor_role=role),
                 "recruitment": get_recruitment_progress(conn),
             }
+
+        if action == "virtual_cohort_bootstrap":
+            existing_total = conn.execute("SELECT COUNT(*) AS c FROM participants").fetchone()["c"]
+            if existing_total > 0:
+                return {
+                    "skipped_because_existing": True,
+                    "existing_total": int(existing_total),
+                    "recruitment": get_recruitment_progress(conn),
+                }
+            res = generate_and_run_virtual_cohort(
+                conn,
+                dirs["stimuli_dir"],
+                n_pdd=int(req.get("n_pdd", 25)),
+                n_hc=int(req.get("n_hc", 5)),
+                seed=int(req.get("seed", 42)),
+                overwrite_existing_virtual=False,
+                include_practice=bool(req.get("include_practice", True)),
+                actor_role=role,
+            )
+            res["recruitment"] = get_recruitment_progress(conn)
+            return res
+
+        if action == "virtual_cohort_generate":
+            res = generate_and_run_virtual_cohort(
+                conn,
+                dirs["stimuli_dir"],
+                n_pdd=int(req.get("n_pdd", 25)),
+                n_hc=int(req.get("n_hc", 5)),
+                seed=int(req.get("seed", 42)),
+                overwrite_existing_virtual=bool(req.get("overwrite", True)),
+                include_practice=bool(req.get("include_practice", True)),
+                sync_targets=bool(req.get("sync_targets", False)),
+                actor_role=role,
+            )
+            res["recruitment"] = get_recruitment_progress(conn)
+            res["settings"] = get_study_settings(conn)
+            return res
+
+        if action == "participant_auto_complete":
+            res = auto_complete_participant_session(
+                conn,
+                dirs["stimuli_dir"],
+                participant_id=str(req["participant_id"]),
+                seed=int(req["seed"]) if req.get("seed") is not None else None,
+                include_practice=bool(req.get("include_practice", True)),
+                actor_role=role,
+            )
+            return {
+                "auto_completion": res,
+                "participant": get_participant(conn, str(req["participant_id"]), actor_role=role),
+                "recruitment": get_recruitment_progress(conn),
+            }
+
+        if action == "q1_collect_contexts":
+            return collect_q1_trial_contexts(
+                conn,
+                participant_id=str(req["participant_id"]) if req.get("participant_id") else None,
+                include_synthetic=bool(req.get("include_synthetic", True)),
+                include_practice=bool(req.get("include_practice", True)),
+            )
+
+        if action == "q1_apply_ai_texts":
+            return apply_ai_q1_responses(
+                conn,
+                items=list(req.get("items") or []),
+                model_name=str(req.get("model_name") or "gemini-4-hydrogen"),
+                actor_role=role,
+            )
+
+        if action == "q1_generate_offline":
+            return offline_generate_q1_responses(
+                conn,
+                participant_id=str(req["participant_id"]) if req.get("participant_id") else None,
+                include_synthetic=bool(req.get("include_synthetic", True)),
+                include_practice=bool(req.get("include_practice", True)),
+                seed=int(req.get("seed", 42)),
+                actor_role=role,
+            )
 
         if action == "session_start":
             return {"session": start_or_resume_session(conn, req, actor_role=role)}

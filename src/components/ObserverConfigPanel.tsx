@@ -49,15 +49,15 @@ export const ObserverConfigPanel: React.FC<ObserverConfigPanelProps> = ({
 }) => {
   return (
     <div className="space-y-6">
-      <div className="border border-amber-300 bg-amber-50 px-4 py-3 rounded-md text-xs text-amber-950 leading-relaxed">
+      <div className="glass-tint-amber px-4 py-3 rounded-2xl text-xs text-amber-950 leading-relaxed">
         <span className="font-semibold">دسته ۲: پارامترهای مشاهده‌گر محاسباتی</span>
         <span className="mx-1.5" aria-hidden="true">·</span>
-        تمام پیش‌فرض‌های PDD پارامترهای فرضی مدل هستند و حقایق بالینی ثابت‌شده نیستند. در صورت داشتن پارامترهای برازش‌شده از مطالعات انسانی، فایل JSON یا CSV را در بخش زیر وارد کنید.
+        تمام پیش‌فرض‌های <bdi dir="ltr">PDD</bdi> پارامترهای فرضی مدل هستند و حقایق بالینی ثابت‌شده نیستند. در صورت داشتن پارامترهای برازش‌شده از مطالعات انسانی، فایل <bdi dir="ltr">JSON</bdi> یا <bdi dir="ltr">CSV</bdi> را در بخش زیر وارد کنید.
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <div className="border border-slate-200 bg-white rounded-md p-5 space-y-4">
-          <div className="border-b border-slate-200 pb-3">
+        <div className="glass-card rounded-2xl p-5 space-y-4">
+          <div className="border-b border-slate-200/70 pb-3">
             <h3 className="text-base font-semibold text-slate-900">مشاهده‌گر پایه سالم</h3>
             <p className="text-xs text-slate-500 mt-0.5">
               منبع: مرجع محاسباتی سالم (مفروض مدل، نه هنجار تجربی انسان)
@@ -92,17 +92,19 @@ export const ObserverConfigPanel: React.FC<ObserverConfigPanelProps> = ({
           ))}
         </div>
 
-        <div className="border border-slate-200 bg-white rounded-md p-5 space-y-4">
-          <div className="border-b border-slate-200 pb-3 flex flex-wrap items-start justify-between gap-3">
+        <div className="glass-card rounded-2xl p-5 space-y-4">
+          <div className="border-b border-slate-200/70 pb-3 flex flex-wrap items-start justify-between gap-3">
             <div>
-              <h3 className="text-base font-semibold text-slate-900">مشاهده‌گر محاسباتی PDD</h3>
+              <h3 className="text-base font-semibold text-slate-900">
+                مشاهده‌گر محاسباتی <bdi dir="ltr">PDD</bdi>
+              </h3>
               <p className="text-xs text-amber-800 mt-0.5">
                 {pddParams.provenance === 'empirical_imported'
                   ? `پارامتر واردشده از مطالعه تجربی · ${pddParams.provenance_note}`
                   : 'شبیه‌سازی فرضی — پارامترهای مفروض مدل، نه داده بالینی بیمار'}
               </p>
             </div>
-            <div className="flex items-center gap-1 bg-slate-100 p-1 rounded">
+            <div className="flex items-center gap-1 glass-subtle p-1 rounded-xl">
               {(['mild', 'moderate', 'strong'] as const).map((presetKey) => (
                 <button
                   key={presetKey}

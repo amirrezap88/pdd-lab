@@ -29,11 +29,33 @@ export function isElectronRuntime(): boolean {
   return typeof window !== 'undefined' && Boolean(window.electronAPI?.isElectron);
 }
 
+export function fileToBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = String(reader.result || '');
+      const commaIdx = result.indexOf(',');
+      resolve(commaIdx >= 0 ? result.slice(commaIdx + 1) : result);
+    };
+    reader.onerror = () => reject(reader.error || new Error('خطا در خواندن فایل انتخابی.'));
+    reader.readAsDataURL(file);
+  });
+}
+
 async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, init);
-  const data = await res.json();
+  const text = await res.text();
+  let data: any = null;
+  try {
+    data = text ? JSON.parse(text) : {};
+  } catch {
+    if (!res.ok) {
+      throw new Error(text || `HTTP ${res.status}`);
+    }
+    throw new Error('پاسخ نامعتبر از سرور دریافت شد.');
+  }
   if (!res.ok) {
-    throw new Error(data.error || `HTTP ${res.status}`);
+    throw new Error(data?.error || `HTTP ${res.status}`);
   }
   return data as T;
 }
@@ -117,6 +139,38 @@ export function getFigureUrl(filename: string, query: string): string {
   return `/api/artifacts/figure/${encodeURIComponent(filename)}?${query}`;
 }
 
+async function downloadUrlAsBlob(url: string, fallbackName?: string, expectPdf = false): Promise<void> {
+  const res = await fetch(url, { credentials: 'same-origin', cache: 'no-store' });
+  if (!res.ok) {
+    const raw = await res.text().catch(() => '');
+    let msg = `خطا در دریافت فایل (HTTP ${res.status})`;
+    try {
+      const parsed = raw ? JSON.parse(raw) : null;
+      if (parsed?.error) msg = String(parsed.error);
+    } catch {
+      if (raw && raw.length < 200) msg = raw;
+    }
+    throw new Error(msg);
+  }
+  const blob = await res.blob();
+  if (expectPdf) {
+    const headBytes = new Uint8Array(await blob.slice(0, 5).arrayBuffer());
+    const headerStr = String.fromCharCode(...headBytes);
+    if (!headerStr.startsWith('%PDF')) {
+      throw new Error('فایل دریافتی فرمت معتبر PDF ندارد؛ لطفاً خروجی را مجدداً تولید کنید.');
+    }
+  }
+  const blobUrl = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = blobUrl;
+  if (fallbackName) a.download = fallbackName;
+  a.rel = 'noopener';
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  window.setTimeout(() => URL.revokeObjectURL(blobUrl), 30000);
+}
+
 export async function triggerArtifactDownload(
   kind: 'pdf' | 'pdf-fa' | 'markdown' | 'markdown-fa' | 'html-fa' | 'json' | 'csv' | 'figure',
   filename?: string
@@ -134,13 +188,16 @@ export async function triggerArtifactDownload(
     csv: `/api/artifacts/csv/${encodeURIComponent(filename || '')}`,
     figure: `/api/artifacts/figure/${encodeURIComponent(filename || '')}`,
   };
+  const defaultNames: Record<string, string> = {
+    pdf: 'PDD_Biological_Motion_Report.pdf',
+    'pdf-fa': 'PDD_Biological_Motion_Report_fa.pdf',
+    markdown: 'report.md',
+    'markdown-fa': 'report_fa.md',
+    'html-fa': 'report_fa.html',
+    json: 'report.json',
+  };
   const url = urlMap[kind];
-  const a = document.createElement('a');
-  a.href = url;
-  if (filename) a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
+  await downloadUrlAsBlob(url, filename || defaultNames[kind], kind === 'pdf' || kind === 'pdf-fa');
   return { saved: true };
 }
 
@@ -195,8 +252,22 @@ export function getStudyFigureUrl(filename: string, cacheBust: string | number =
   return `/api/study/figure/${encodeURIComponent(filename)}?t=${cacheBust}`;
 }
 
+export type StudyExportKind =
+  | 'xlsx'
+  | 'raw-csv'
+  | 'cleaned-csv'
+  | 'stats-csv'
+  | 'pdf-fa'
+  | 'pdf-en'
+  | 'html-fa'
+  | 'html-en'
+  | 'md-fa'
+  | 'md-en'
+  | 'figure'
+  | 'backup';
+
 export async function triggerStudyExportDownload(
-  kind: 'xlsx' | 'raw-csv' | 'cleaned-csv' | 'stats-csv' | 'pdf-fa' | 'pdf-en' | 'html-fa' | 'figure' | 'backup',
+  kind: StudyExportKind,
   filename?: string
 ): Promise<{ saved: boolean; filePath?: string; canceled?: boolean }> {
   if (isElectronRuntime() && window.electronAPI?.saveStudyExport) {
@@ -208,12 +279,91 @@ export async function triggerStudyExportDownload(
       : kind === 'backup'
         ? `/api/study/backup/${encodeURIComponent(filename || '')}`
         : `/api/study/export/${encodeURIComponent(kind)}`;
-  const a = document.createElement('a');
-  a.href = url;
-  if (filename) a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
+  await downloadUrlAsBlob(url, filename, kind === 'pdf-fa' || kind === 'pdf-en');
   return { saved: true };
+}
+
+export interface FontsStatusResponse {
+  doran_installed_file: string | null;
+  bnazanin_installed_file: string | null;
+  vazirmatn_ready: boolean;
+}
+
+export async function apiGetFontsStatus(): Promise<FontsStatusResponse> {
+  if (isElectronRuntime()) {
+    return { doran_installed_file: null, bnazanin_installed_file: null, vazirmatn_ready: true };
+  }
+  return await fetchJson('/api/fonts-status');
+}
+
+export interface AiQ1SampleRow {
+  response_id: number;
+  participant_id: string;
+  group_type: string;
+  age: number | null;
+  cognitive_test_name: string;
+  cognitive_score: number | null;
+  disease_stage: string;
+  medication_state: string;
+  stimulus_id: string;
+  is_biological: string;
+  free_text_raw: string;
+  timing_method: string;
+}
+
+export interface AiQ1StatusResponse {
+  ok: boolean;
+  key_configured: boolean;
+  model: string;
+  note_fa: string;
+}
+
+export async function apiGetAiQ1Status(): Promise<AiQ1StatusResponse> {
+  if (isElectronRuntime()) {
+    return {
+      ok: true,
+      key_configured: false,
+      model: 'gemini-4-hydrogen',
+      note_fa: 'در نسخه دسکتاپ آفلاین از تولید استاندارد بدون نیاز به VPN استفاده می‌شود.',
+    };
+  }
+  return await fetchJson('/api/study/ai-status');
+}
+
+export interface AiQ1GenerateResult {
+  ok: boolean;
+  model?: string;
+  participant_count?: number;
+  updated_count?: number;
+  samples?: AiQ1SampleRow[];
+  vpn_required?: boolean;
+  code?: string;
+  message?: string;
+}
+
+export async function apiGenerateAiQ1Responses(
+  options: {
+    participantId?: string;
+    includeSynthetic?: boolean;
+    includePractice?: boolean;
+  } = {},
+  actorRole: string = 'researcher'
+): Promise<AiQ1GenerateResult> {
+  if (isElectronRuntime()) {
+    return {
+      ok: false,
+      vpn_required: true,
+      code: 'ELECTRON_OFFLINE',
+      message: 'در نسخه آفلاین دسکتاپ، می‌توانید از تولید آفلاین استاندارد سوال اول استفاده کنید.',
+    };
+  }
+  return await fetchJson('/api/study/ai-generate-q1', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Actor-Role': actorRole,
+    },
+    body: JSON.stringify({ ...options, actorRole }),
+  });
 }
 

@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Pause, Play, RotateCcw } from 'lucide-react';
 
 interface PointLightPlayerProps {
@@ -14,7 +14,7 @@ export const PointLightPlayer: React.FC<PointLightPlayerProps> = ({
   frames,
   fps,
   title,
-  accentColor = '#0f172a',
+  accentColor = '#0f766e',
   showIds = true,
   heightPx = 340,
 }) => {
@@ -25,6 +25,30 @@ export const PointLightPlayer: React.FC<PointLightPlayerProps> = ({
   const [coordsHover, setCoordsHover] = useState<{ x: number; y: number } | null>(null);
 
   const totalFrames = frames.length;
+
+  const bounds = useMemo(() => {
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    for (const fr of frames) {
+      for (const pt of fr) {
+        if (Number.isFinite(pt[0]) && Number.isFinite(pt[1])) {
+          if (pt[0] < minX) minX = pt[0];
+          if (pt[0] > maxX) maxX = pt[0];
+          if (pt[1] < minY) minY = pt[1];
+          if (pt[1] > maxY) maxY = pt[1];
+        }
+      }
+    }
+    if (!Number.isFinite(minX)) return null;
+    return {
+      minX,
+      minY,
+      spanX: Math.max(40, maxX - minX),
+      spanY: Math.max(40, maxY - minY),
+    };
+  }, [frames]);
 
   useEffect(() => {
     setFrameIdx(0);
@@ -41,7 +65,7 @@ export const PointLightPlayer: React.FC<PointLightPlayerProps> = ({
 
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!canvas || totalFrames === 0) return;
+    if (!canvas || totalFrames === 0 || !bounds) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
@@ -50,9 +74,9 @@ export const PointLightPlayer: React.FC<PointLightPlayerProps> = ({
     ctx.clearRect(0, 0, w, h);
 
     // Subtle clinical grid
-    ctx.fillStyle = '#0b1120';
+    ctx.fillStyle = '#090f1c';
     ctx.fillRect(0, 0, w, h);
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.12)';
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.1)';
     ctx.lineWidth = 1;
     for (let gx = 40; gx < w; gx += 40) {
       ctx.beginPath();
@@ -67,32 +91,12 @@ export const PointLightPlayer: React.FC<PointLightPlayerProps> = ({
       ctx.stroke();
     }
 
-    // Compute bounding box across all frames to fit cleanly in canvas
-    let minX = Infinity;
-    let maxX = -Infinity;
-    let minY = Infinity;
-    let maxY = -Infinity;
-    for (const fr of frames) {
-      for (const pt of fr) {
-        if (Number.isFinite(pt[0]) && Number.isFinite(pt[1])) {
-          if (pt[0] < minX) minX = pt[0];
-          if (pt[0] > maxX) maxX = pt[0];
-          if (pt[1] < minY) minY = pt[1];
-          if (pt[1] > maxY) maxY = pt[1];
-        }
-      }
-    }
-    if (!Number.isFinite(minX)) return;
-
-    const spanX = Math.max(40, maxX - minX);
-    const spanY = Math.max(40, maxY - minY);
     const pad = 36;
-    const scale = Math.min((w - 2 * pad) / spanX, (h - 2 * pad) / spanY);
-    const offsetX = (w - spanX * scale) * 0.5 - minX * scale;
-    const offsetY = (h - spanY * scale) * 0.5 - minY * scale;
+    const scale = Math.min((w - 2 * pad) / bounds.spanX, (h - 2 * pad) / bounds.spanY);
+    const offsetX = (w - bounds.spanX * scale) * 0.5 - bounds.minX * scale;
+    const offsetY = (h - bounds.spanY * scale) * 0.5 - bounds.minY * scale;
 
     const toCanvas = (pt: number[]) => [pt[0] * scale + offsetX, pt[1] * scale + offsetY];
-
     const curFrame = frames[Math.min(frameIdx, totalFrames - 1)] || [];
 
     // Motion trails (last 10 frames)
@@ -113,7 +117,7 @@ export const PointLightPlayer: React.FC<PointLightPlayerProps> = ({
             ctx.lineTo(cx, cy);
           }
         }
-        ctx.strokeStyle = 'rgba(56, 189, 248, 0.35)';
+        ctx.strokeStyle = 'rgba(45, 212, 191, 0.36)';
         ctx.lineWidth = 1.4;
         ctx.stroke();
       }
@@ -127,8 +131,8 @@ export const PointLightPlayer: React.FC<PointLightPlayerProps> = ({
       ctx.arc(cx, cy, 4.5, 0, Math.PI * 2);
       ctx.fillStyle = '#f8fafc';
       ctx.fill();
-      ctx.strokeStyle = accentColor === '#0f172a' ? '#38bdf8' : accentColor;
-      ctx.lineWidth = 1.2;
+      ctx.strokeStyle = accentColor === '#0f172a' ? '#2dd4bf' : accentColor;
+      ctx.lineWidth = 1.3;
       ctx.stroke();
 
       if (showIds) {
@@ -137,14 +141,18 @@ export const PointLightPlayer: React.FC<PointLightPlayerProps> = ({
         ctx.fillText(String(idx), cx + 6, cy + 3);
       }
     });
-  }, [frames, frameIdx, showTrails, showIds, accentColor, totalFrames]);
+  }, [frames, bounds, frameIdx, showTrails, showIds, accentColor, totalFrames]);
 
   return (
-    <div className="border border-slate-200 bg-white rounded-md overflow-hidden">
-      <div className="flex items-center justify-between px-4 py-2.5 border-b border-slate-200 bg-slate-50 gap-3">
+    <div className="glass-card rounded-2xl overflow-hidden">
+      <div className="flex items-center justify-between px-4 py-2.5 border-b border-slate-200/70 bg-white/50 gap-3">
         <span className="text-sm font-semibold text-slate-900 truncate">{title}</span>
-        <span className="text-xs font-mono tabular-nums text-slate-500 whitespace-nowrap shrink-0" dir="ltr">
-          فریم {totalFrames > 0 ? frameIdx + 1 : 0} / {totalFrames} · {fps.toFixed(1)} fps
+        <span className="text-xs font-mono tabular-nums text-slate-600 whitespace-nowrap shrink-0 flex items-center gap-2">
+          <span>
+            فریم {totalFrames > 0 ? frameIdx + 1 : 0} از {totalFrames}
+          </span>
+          <span aria-hidden="true" className="text-slate-300">·</span>
+          <span dir="ltr">{fps.toFixed(0)} fps</span>
         </span>
       </div>
       <div className="relative bg-slate-950 flex justify-center">
@@ -172,12 +180,12 @@ export const PointLightPlayer: React.FC<PointLightPlayerProps> = ({
           </div>
         )}
       </div>
-      <div className="px-4 py-2.5 border-t border-slate-200 flex flex-wrap items-center gap-3 bg-white">
+      <div className="px-4 py-2.5 border-t border-slate-200/70 flex flex-wrap items-center gap-3 bg-white/45">
         <button
           type="button"
           onClick={() => setPlaying((p) => !p)}
           aria-label={playing ? 'توقف پخش' : 'شروع پخش'}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border border-slate-300 rounded bg-white text-slate-800 hover:bg-slate-50 whitespace-nowrap shrink-0"
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border border-slate-300/80 rounded-lg bg-white/80 text-slate-800 hover:bg-white whitespace-nowrap shrink-0"
         >
           {playing ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
           {playing ? 'توقف' : 'پخش'}
@@ -189,7 +197,7 @@ export const PointLightPlayer: React.FC<PointLightPlayerProps> = ({
             setFrameIdx(0);
           }}
           aria-label="بازنشانی فریم"
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border border-slate-300 rounded bg-white text-slate-800 hover:bg-slate-50 whitespace-nowrap shrink-0"
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border border-slate-300/80 rounded-lg bg-white/80 text-slate-800 hover:bg-white whitespace-nowrap shrink-0"
         >
           <RotateCcw className="w-3.5 h-3.5" />
           بازنشانی
@@ -204,14 +212,14 @@ export const PointLightPlayer: React.FC<PointLightPlayerProps> = ({
             setPlaying(false);
             setFrameIdx(Number(e.target.value));
           }}
-          className="flex-1 min-w-[120px] accent-blue-700"
+          className="flex-1 min-w-[120px] accent-teal-700"
         />
         <label className="inline-flex items-center gap-1.5 text-xs text-slate-700 cursor-pointer whitespace-nowrap">
           <input
             type="checkbox"
             checked={showTrails}
             onChange={(e) => setShowTrails(e.target.checked)}
-            className="accent-blue-700"
+            className="accent-teal-700"
           />
           نمایش رد حرکت
         </label>
